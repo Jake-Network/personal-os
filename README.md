@@ -237,6 +237,19 @@ Use a consistent custom-format `pg_dump` captured while writes are stopped. Rest
 
 Settings → AI Provider requires account-specific user confirmation of training exclusion and retention policy before inference. Account changes/reconnection or API key rotation require confirmation again. The app cannot inspect the user's provider settings. `store: false` remains enabled; it does not mean no provider-side retention. See [OpenAI data controls](https://developers.openai.com/api/docs/guides/your-data). Category, record, document and source policies also apply to history, memories and retrieved material. Unknown or revoked provenance fails closed. No automatic paid-provider fallback exists.
 
+## 페이지·일기 (1단계 백엔드)
+
+`/api/pages`는 노트·일기 페이지의 트리, 고정 속성(종류·기록 날짜·상태·태그·목표/프로젝트/지원/결정 연결), 휴지통·복원·영구 삭제, 개정 이력과 복원, 제목 검색, 이미지 첨부를 제공합니다. 화면은 아직 없습니다. 본문은 편집기 스파이크가 블록 구조를 정할 때까지 불투명한 JSON(최대 2 MiB)으로만 저장하며 본문 검색은 하지 않습니다.
+
+- 저장·이동·개정 복원은 `expected_version`과 `request_id`를 받습니다. 버전이 다르면 `409 {"code": "version_conflict", "current_version": n}`으로 거절하고 덮어쓰지 않습니다. 같은 요청 ID 재시도는 처음 결과를 돌려줍니다. 그 사이 다른 저장으로 페이지가 바뀌었으면 새 상태를 내 결과처럼 돌려주지 않고 `version_conflict`(`page_id` 포함)로 알려 다시 불러오게 합니다. 같은 ID에 다른 내용이면 `request_id_reused`입니다. 트리 구조 변경(생성·이동·휴지통·복원·영구 삭제)은 트랜잭션 잠금 하나로 직렬화합니다.
+- 개정은 제목·본문이 바뀔 때만 남기며 10분 안의 편집은 마지막 개정에 합칩니다. 보존 한도는 아직 두지 않습니다.
+- 일기는 `PERSONAL_OS_TIMEZONE` 기준 날짜당 1개입니다(`POST /api/pages/journals`, DB 부분 유니크 인덱스). 휴지통에 있는 일기도 그 날짜를 차지하므로 새로 만들지 않고 복원합니다.
+- 영구 삭제(`DELETE /api/pages/{id}`)는 휴지통에 있는 페이지만 가능하며 하위 페이지·개정·첨부를 함께 지웁니다.
+- 페이지의 목표·프로젝트·지원·결정 연결은 그 레코드를 지우면 풀립니다(SET NULL). 상담에서 레코드를 지울 때도 페이지 연결은 "다른 기록에서 참조 중"으로 막지 않습니다. 막으면 비공개 페이지가 있다는 사실이 모델에 드러나기 때문입니다.
+- 페이지는 상담·브리핑·학습 회고·문서 검색 어디에서도 읽지 않으며 모델에 전송되지 않습니다(`tests/test_pages_privacy.py`). 공유·색인·상담 검색은 2단계입니다.
+
+Migration `0021_pages` only adds the `pages`, `page_revisions`, `page_attachments` and `page_write_receipts` tables; existing rows are not read or changed.
+
 ## Layout (router → manager → handler)
 
 ```

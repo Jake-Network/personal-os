@@ -22,6 +22,7 @@ Personal OS는 개인 재무·커리어·일정·목표·문서를 연결하는 
 | 재무·포트폴리오·이력 | `app/modules/finance/`, `portfolio/` | [재무 원칙](docs/backend-agent-guide.md#재무-데이터와-계산), [사용·운영](docs/finance.md) |
 | 상담·공유·승인·실행 | `app/modules/advisor/runtime/service.py`의 `ConversationRuntime`, `app/modules/context/` | [개인정보](docs/backend-agent-guide.md#개인정보와-상담-근거), [상담·실행](docs/backend-agent-guide.md#상담-결정-실행의-경계), [구조](docs/backend-agent-guide.md#코드-구조와-변경-방법) |
 | 플레이북·학습·브리핑·잡 | `app/modules/playbooks/`, `agent/`, `jobs/` | [상담·실행](docs/backend-agent-guide.md#상담-결정-실행의-경계), [구현 범위](docs/backend-agent-guide.md#구현-범위와-제품-방향-구분) |
+| 페이지·일기 | `app/modules/pages/` | [개인정보](docs/backend-agent-guide.md#개인정보와-상담-근거), [구현 범위](docs/backend-agent-guide.md#구현-범위와-제품-방향-구분) |
 | 문서·검색·인덱싱 | `app/modules/documents/`, `web_search/` | [개인정보](docs/backend-agent-guide.md#개인정보와-상담-근거), [구조](docs/backend-agent-guide.md#코드-구조와-변경-방법), [문서 가이드](docs/documents.md) |
 | CRUD·커리어·일정·목표 | `app/modules/personal_data/`, `career/`, `crud/`, `app/schema/domain_schema.py` | [시간·연결](docs/backend-agent-guide.md#시간연결비용), [구조](docs/backend-agent-guide.md#코드-구조와-변경-방법) |
 | 인증·모델·외부 연결 | `app/modules/security/`, `auth/`, `llm/` | [시간·연결](docs/backend-agent-guide.md#시간연결비용), [구현 범위](docs/backend-agent-guide.md#구현-범위와-제품-방향-구분) |

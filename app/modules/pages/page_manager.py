@@ -1,0 +1,504 @@
+"""Pages: tree, trash, versioned saves, revisions, journals and attachments.
+
+Each public function is one unit of work and commits it. Saves compare an expected version under a
+row lock and record a request receipt in the same transaction, so a retried request never writes
+twice and a stale editor never overwrites a newer save.
+
+Pages are local-only in phase 1: nothing here is reachable from the advisor, context or job modules.
+"""
+import hashlib
+import json
+from datetime import date, timedelta
+
+from sqlalchemy import cast, delete, func, select
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.modules.database.model import (
+    CareerRecord, DecisionJournalEntry, Goal, JobApplication, Page, PageAttachment, PageRevision, PageWriteReceipt,
+)
+from app.modules.database.model.base import utcnow
+from app.modules.finance.clock import local_today
+
+MAX_CONTENT_BYTES = 2 * 1024 * 1024
+MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+REVISION_MERGE_WINDOW = timedelta(minutes=10)
+MAX_TAG_LENGTH = 40
+LINKS = {"goal_id": (Goal, None), "project_id": (CareerRecord, "project"),
+         "application_id": (JobApplication, None), "decision_id": (DecisionJournalEntry, None)}
+EMPTY_DOC = {"type": "doc", "content": []}
+# Structural changes (create, move, trash, restore, purge) are serialised by one transaction lock:
+# concurrent moves cannot form a cycle, deadlock on sibling rows, or race a trash/purge.
+TREE_LOCK = 0x70616765  # "page"
+# Clock seam for revision-window tests.
+now = utcnow
+
+
+class PageNotFound(LookupError):
+    pass
+
+
+class PageConflict(Exception):
+    def __init__(self, code: str, **extra):
+        super().__init__(code)
+        self.code, self.extra = code, extra
+
+    def detail(self):
+        return {"code": self.code, **self.extra}
+
+
+class PageInvalid(ValueError):
+    pass
+
+
+# ---- reading -----------------------------------------------------------------------------------
+
+def get(session: Session, page_id: int, *, lock: bool = False) -> Page:
+    query = select(Page).where(Page.id == page_id)
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    page = session.scalar(query)
+    if page is None:
+        raise PageNotFound(f"page:{page_id} not found")
+    return page
+
+
+def tree(session: Session) -> list[Page]:
+    return list(session.scalars(select(Page).where(Page.trashed_at.is_(None)).order_by(
+        Page.parent_id.nulls_first(), Page.position, Page.id)))
+
+
+def _escape_like(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def search(session: Session, *, q: str | None = None, kind: str | None = None, status: str | None = None,
+           tag: str | None = None, date_from: date | None = None, date_to: date | None = None,
+           limit: int = 50) -> list[Page]:
+    """Title search and property filters over pages outside the trash. Dates are [from, to)."""
+    query = select(Page).where(Page.trashed_at.is_(None))
+    if q and q.strip():
+        query = query.where(Page.title.ilike(f"%{_escape_like(q.strip())}%", escape="\\"))
+    if kind:
+        query = query.where(Page.kind == kind)
+    if status:
+        query = query.where(Page.status == status)
+    if tag:
+        query = query.where(cast(Page.tags, JSONB).contains([tag.strip()]))
+    if date_from:
+        query = query.where(Page.record_date >= date_from)
+    if date_to:
+        query = query.where(Page.record_date < date_to)
+    return list(session.scalars(query.order_by(Page.updated_at.desc(), Page.id.desc()).limit(limit)))
+
+
+def trash_roots(session: Session) -> list[Page]:
+    return list(session.scalars(select(Page).where(Page.trashed_at.is_not(None), Page.trashed_with_id == Page.id)
+                                .order_by(Page.trashed_at.desc(), Page.id.desc())))
+
+
+def revisions(session: Session, page_id: int) -> list[PageRevision]:
+    get(session, page_id)
+    return list(session.scalars(select(PageRevision).where(PageRevision.page_id == page_id)
+                                .order_by(PageRevision.id.desc())))
+
+
+def revision(session: Session, page_id: int, revision_id: int) -> PageRevision:
+    row = session.get(PageRevision, revision_id)
+    if row is None or row.page_id != page_id:
+        raise PageNotFound(f"page_revision:{revision_id} not found")
+    return row
+
+
+# ---- validation ----------------------------------------------------------------------------------
+
+def _tags(values: list[str]) -> list[str]:
+    out = []
+    for value in values:
+        tag = value.strip()
+        if not tag or len(tag) > MAX_TAG_LENGTH:
+            raise PageInvalid("invalid_tag")
+        if tag not in out:
+            out.append(tag)
+    return out
+
+
+def _check_content(content) -> dict:
+    if not isinstance(content, dict):
+        raise PageInvalid("content_must_be_object")
+    if len(json.dumps(content, ensure_ascii=False, separators=(",", ":")).encode()) > MAX_CONTENT_BYTES:
+        raise PageInvalid("content_too_large")
+    return content
+
+
+def _apply(session: Session, page: Page, values: dict) -> None:
+    """Set validated fields; values holds only the fields the request set."""
+    # Validation queries must not flush a half-applied change (e.g. a duplicate journal date).
+    with session.no_autoflush:
+        _apply_fields(session, page, values)
+
+
+def _apply_fields(session: Session, page: Page, values: dict) -> None:
+    if "tags" in values:
+        values["tags"] = _tags(values["tags"] or [])
+    if "content" in values:
+        if values["content"] is None:
+            raise PageInvalid("content_must_be_object")
+        _check_content(values["content"])
+    if "kind" in values and values["kind"] is None:
+        raise PageInvalid("kind_required")
+    if "title" in values:
+        values["title"] = (values["title"] or "").strip()
+    for field, (model, kind) in LINKS.items():
+        target = values.get(field)
+        if target is not None:
+            row = session.get(model, target)
+            if row is None or (kind and row.kind != kind):
+                raise PageInvalid("linked_record_not_found")
+    for field, value in values.items():
+        setattr(page, field, value)
+    if page.kind == "journal":
+        if page.record_date is None:
+            raise PageInvalid("journal_requires_record_date")
+        _check_journal_free(session, page.record_date, page.id)
+
+
+def _check_journal_free(session: Session, record_date: date, page_id: int | None) -> None:
+    query = select(Page).where(Page.kind == "journal", Page.record_date == record_date)
+    if page_id is not None:
+        query = query.where(Page.id != page_id)
+    existing = session.scalar(query)
+    if existing is not None:
+        raise PageConflict("journal_exists", page_id=existing.id, trashed=existing.trashed_at is not None)
+
+
+def _journal_race(session: Session, record_date: date | None):
+    """After a unique-index violation, report the journal another request created."""
+    if record_date is not None:
+        existing = session.scalar(select(Page).where(Page.kind == "journal", Page.record_date == record_date))
+        if existing is not None:
+            return PageConflict("journal_exists", page_id=existing.id, trashed=existing.trashed_at is not None)
+    return None
+
+
+def _check_live(page: Page) -> None:
+    if page.trashed_at is not None:
+        raise PageConflict("page_in_trash", page_id=page.id)
+
+
+def _check_version(page: Page, expected: int) -> None:
+    if page.version != expected:
+        raise PageConflict("version_conflict", current_version=page.version)
+
+
+# ---- receipts ------------------------------------------------------------------------------------
+
+def _hash(operation: str, page_id: int | None, body: dict) -> str:
+    raw = json.dumps({"operation": operation, "page_id": page_id, "body": body}, sort_keys=True, default=str,
+                     ensure_ascii=False)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _replay(session: Session, request_id: str, digest: str) -> Page | None:
+    """The first outcome of a retried request. If the page changed since, report a conflict instead of
+    handing back someone else's newer state as if it were this request's result."""
+    receipt = session.get(PageWriteReceipt, request_id, populate_existing=True)
+    if receipt is None:
+        return None
+    if receipt.payload_hash != digest:
+        raise PageConflict("request_id_reused")
+    page = session.get(Page, receipt.page_id, populate_existing=True)
+    if page.version != receipt.result_version:
+        raise PageConflict("version_conflict", current_version=page.version, page_id=page.id)
+    return page
+
+
+def _lock_tree(session: Session) -> None:
+    session.execute(select(func.pg_advisory_xact_lock(TREE_LOCK)))
+
+
+def _commit(session: Session, page: Page, request_id: str, operation: str, digest: str,
+            record_date: date | None = None) -> Page:
+    session.add(PageWriteReceipt(request_id=request_id, page_id=page.id, operation=operation,
+                                 payload_hash=digest, result_version=page.version))
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        # A concurrent request with the same ID finished first, or another journal took the date.
+        replay = _replay(session, request_id, digest)
+        if replay is not None:
+            return replay
+        raise _journal_race(session, record_date) or PageConflict("concurrent_write")
+    return page
+
+
+def _body(model) -> dict:
+    return model.model_dump(mode="json", exclude_unset=True, exclude={"request_id"})
+
+
+# ---- writing -------------------------------------------------------------------------------------
+
+def _end_position(session: Session, parent_id: int | None) -> int:
+    query = select(func.max(Page.position)).where(Page.trashed_at.is_(None))
+    query = query.where(Page.parent_id.is_(None) if parent_id is None else Page.parent_id == parent_id)
+    current = session.scalar(query)
+    return 0 if current is None else current + 1
+
+
+def _live_parent(session: Session, parent_id: int | None) -> None:
+    if parent_id is not None:
+        parent = session.get(Page, parent_id)
+        if parent is None:
+            raise PageInvalid("parent_not_found")
+        _check_live(parent)
+
+
+def _add_revision(session: Session, page: Page, reason: str) -> None:
+    session.add(PageRevision(page_id=page.id, version=page.version, title=page.title, content=page.content,
+                             reason=reason, created_at=now(), updated_at=now()))
+
+
+def create(session: Session, body) -> Page:
+    digest = _hash("create", None, _body(body))
+    replay = _replay(session, body.request_id, digest)
+    if replay is not None:
+        return replay
+    _lock_tree(session)
+    replay = _replay(session, body.request_id, digest)
+    if replay is not None:
+        return replay
+    values = body.model_dump(exclude_unset=True, exclude={"request_id", "parent_id"})
+    values.setdefault("kind", "note")
+    values.setdefault("content", dict(EMPTY_DOC))
+    values.setdefault("title", "")
+    values.setdefault("tags", [])
+    _live_parent(session, body.parent_id)
+    page = Page(parent_id=body.parent_id, position=_end_position(session, body.parent_id), version=1)
+    _apply(session, page, values)
+    session.add(page)
+    try:
+        session.flush()
+    except IntegrityError:
+        session.rollback()
+        replay = _replay(session, body.request_id, digest)
+        if replay is not None:
+            return replay
+        raise _journal_race(session, values.get("record_date")) or PageConflict("concurrent_write")
+    _add_revision(session, page, "create")
+    return _commit(session, page, body.request_id, "create", digest, page.record_date)
+
+
+def update(session: Session, page_id: int, body) -> Page:
+    digest = _hash("update", page_id, _body(body))
+    replay = _replay(session, body.request_id, digest)
+    if replay is not None:
+        return replay
+    page = get(session, page_id, lock=True)
+    # A concurrent retry of this request may have committed while we waited for the row lock.
+    replay = _replay(session, body.request_id, digest)
+    if replay is not None:
+        return replay
+    _check_live(page)
+    _check_version(page, body.expected_version)
+    values = body.model_dump(exclude_unset=True, exclude={"request_id", "expected_version"})
+    before = (page.title, page.content)
+    _apply(session, page, values)
+    page.version += 1
+    page.updated_at = now()
+    if (page.title, page.content) != before:
+        _revise(session, page)
+    return _commit(session, page, body.request_id, "update", digest, page.record_date)
+
+
+def _revise(session: Session, page: Page) -> None:
+    latest = session.scalar(select(PageRevision).where(PageRevision.page_id == page.id)
+                            .order_by(PageRevision.id.desc()).limit(1))
+    if latest is not None and latest.reason == "edit" and now() - latest.created_at < REVISION_MERGE_WINDOW:
+        latest.version, latest.title, latest.content, latest.updated_at = page.version, page.title, page.content, now()
+    else:
+        _add_revision(session, page, "edit")
+
+
+def restore_revision(session: Session, page_id: int, revision_id: int, body) -> Page:
+    digest = _hash("restore_revision", page_id, {"revision_id": revision_id, **_body(body)})
+    replay = _replay(session, body.request_id, digest)
+    if replay is not None:
+        return replay
+    page = get(session, page_id, lock=True)
+    replay = _replay(session, body.request_id, digest)
+    if replay is not None:
+        return replay
+    _check_live(page)
+    _check_version(page, body.expected_version)
+    source = revision(session, page_id, revision_id)
+    page.title, page.content = source.title, source.content
+    page.version += 1
+    page.updated_at = now()
+    _add_revision(session, page, "restore")
+    return _commit(session, page, body.request_id, "restore_revision", digest)
+
+
+def _subtree_ids(session: Session, root_id: int) -> list[int]:
+    """Root first, then descendants breadth-first."""
+    ids, seen, frontier = [root_id], {root_id}, [root_id]
+    while frontier:
+        frontier = [i for i in session.scalars(select(Page.id).where(Page.parent_id.in_(frontier))) if i not in seen]
+        seen.update(frontier)
+        ids += frontier
+    return ids
+
+
+def move(session: Session, page_id: int, body) -> Page:
+    digest = _hash("move", page_id, _body(body))
+    replay = _replay(session, body.request_id, digest)
+    if replay is not None:
+        return replay
+    _lock_tree(session)
+    page = get(session, page_id, lock=True)
+    replay = _replay(session, body.request_id, digest)
+    if replay is not None:
+        return replay
+    _check_live(page)
+    _check_version(page, body.expected_version)
+    _live_parent(session, body.parent_id)
+    if body.parent_id is not None and body.parent_id in _subtree_ids(session, page.id):
+        raise PageInvalid("cannot_move_into_own_subtree")
+    siblings_query = select(Page).where(Page.trashed_at.is_(None), Page.id != page.id).order_by(Page.position, Page.id)
+    siblings_query = siblings_query.where(
+        Page.parent_id.is_(None) if body.parent_id is None else Page.parent_id == body.parent_id)
+    siblings = list(session.scalars(siblings_query.with_for_update()))
+    siblings.insert(min(body.index, len(siblings)), page)
+    for position, sibling in enumerate(siblings):
+        sibling.position = position
+    page.parent_id = body.parent_id
+    page.version += 1
+    page.updated_at = now()
+    return _commit(session, page, body.request_id, "move", digest)
+
+
+def trash(session: Session, page_id: int) -> Page:
+    _lock_tree(session)
+    page = get(session, page_id, lock=True)
+    if page.trashed_at is not None:
+        return page
+    at = now()
+    for row in session.scalars(select(Page).where(Page.id.in_(_subtree_ids(session, page.id)),
+                                                  Page.trashed_at.is_(None))):
+        row.trashed_at, row.trashed_with_id = at, page.id
+    session.commit()
+    return page
+
+
+def restore(session: Session, page_id: int) -> Page:
+    """Restore the page and what was trashed together with it; pages trashed separately stay in the trash."""
+    _lock_tree(session)
+    page = get(session, page_id, lock=True)
+    if page.trashed_at is None:
+        return page
+    group = page.trashed_with_id
+    for row in session.scalars(select(Page).where(Page.id.in_(_subtree_ids(session, page.id)),
+                                                  Page.trashed_with_id == group)):
+        row.trashed_at = row.trashed_with_id = None
+    parent = session.get(Page, page.parent_id) if page.parent_id is not None else None
+    if page.parent_id is not None and (parent is None or parent.trashed_at is not None):
+        page.parent_id = None
+    # Siblings were renumbered while it was away; put it last instead of sharing a position.
+    with session.no_autoflush:
+        page.position = _end_position(session, page.parent_id)
+    page.version += 1
+    page.updated_at = now()
+    session.commit()
+    return page
+
+
+def purge(session: Session, page_id: int) -> None:
+    """Permanently delete a trashed page with its subtree, revisions, attachments and receipts."""
+    _lock_tree(session)
+    page = get(session, page_id, lock=True)
+    if page.trashed_at is None:
+        raise PageConflict("page_not_in_trash")
+    ids = _subtree_ids(session, page.id)
+    if session.scalar(select(func.count()).select_from(Page).where(Page.id.in_(ids), Page.trashed_at.is_(None))):
+        raise PageConflict("subtree_not_in_trash")
+    # Revisions, attachments and receipts cascade; the parent FK is checked at statement end.
+    session.execute(delete(Page).where(Page.id.in_(ids), Page.trashed_at.is_not(None)))
+    session.commit()
+
+
+def open_journal(session: Session, record_date: date | None) -> tuple[Page, bool]:
+    """Open the journal for a local date, creating it once. A trashed journal must be restored instead."""
+    record_date = record_date or local_today()
+    _lock_tree(session)
+    existing = session.scalar(select(Page).where(Page.kind == "journal", Page.record_date == record_date))
+    if existing is not None:
+        if existing.trashed_at is not None:
+            raise PageConflict("journal_exists", page_id=existing.id, trashed=True)
+        return existing, False
+    page = Page(kind="journal", record_date=record_date, title=record_date.isoformat(), tags=[],
+                content=dict(EMPTY_DOC), version=1, position=_end_position(session, None))
+    session.add(page)
+    try:
+        session.flush()
+        _add_revision(session, page, "create")
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        existing = session.scalar(select(Page).where(Page.kind == "journal", Page.record_date == record_date))
+        if existing is None:
+            raise PageConflict("concurrent_write") from None
+        if existing.trashed_at is not None:
+            raise PageConflict("journal_exists", page_id=existing.id, trashed=True) from None
+        return existing, False
+    return page, True
+
+
+# ---- attachments ---------------------------------------------------------------------------------
+
+def _sniff(content: bytes) -> str | None:
+    if content.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if content.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if content[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if content[:4] == b"RIFF" and content[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def add_attachment(session: Session, page_id: int, filename: str, content: bytes) -> PageAttachment:
+    page = get(session, page_id)
+    _check_live(page)
+    if not content:
+        raise PageInvalid("attachment_empty")
+    if len(content) > MAX_ATTACHMENT_BYTES:
+        raise PageInvalid("attachment_too_large")
+    content_type = _sniff(content)
+    if content_type is None:
+        raise PageInvalid("attachment_type_not_allowed")
+    name = (filename or "").replace("/", "_").replace("\\", "_").strip()[:255] or "attachment"
+    attachment = PageAttachment(page_id=page.id, filename=name, content_type=content_type, size=len(content),
+                                sha256=hashlib.sha256(content).hexdigest(), content=content)
+    session.add(attachment)
+    session.commit()
+    return attachment
+
+
+def attachments(session: Session, page_id: int) -> list[PageAttachment]:
+    get(session, page_id)
+    return list(session.scalars(select(PageAttachment).where(PageAttachment.page_id == page_id)
+                                .order_by(PageAttachment.id)))
+
+
+def attachment(session: Session, attachment_id: int) -> PageAttachment:
+    row = session.get(PageAttachment, attachment_id)
+    if row is None:
+        raise PageNotFound(f"page_attachment:{attachment_id} not found")
+    return row
+
+
+def delete_attachment(session: Session, attachment_id: int) -> None:
+    session.delete(attachment(session, attachment_id))
+    session.commit()

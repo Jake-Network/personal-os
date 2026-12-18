@@ -9,6 +9,10 @@ def has_dependents(session, obj) -> bool:
     for mapper in Base.registry.mappers:
         if mapper.class_ is LocalPosition:
             continue  # Internal holding identity, not a separate user record.
+        if getattr(mapper.class_, "local_only_links", False):
+            # Private links (pages) are unlinked by SET NULL. Blocking here would tell the model that
+            # a record has private links, so they behave like a deletion made in the app.
+            continue
         for column in mapper.columns:
             if any(foreign.column.table.name == table for foreign in column.foreign_keys):
                 if session.scalar(select(mapper.class_).where(
