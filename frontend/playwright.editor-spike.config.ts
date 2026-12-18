@@ -16,8 +16,7 @@ export default defineConfig({
   reporter: process.env.CI ? [['github'], ['list']] : 'list',
   use: { baseURL, trace: 'retain-on-failure', locale: 'ko-KR', ...devices['Desktop Chrome'] },
   webServer: {
-    // next 16.4.2 exits once with a security-upgrade notice and runs normally on the next start, so start it twice at most.
-    command: `corepack yarn next dev -H 127.0.0.1 -p ${WEB_PORT} || corepack yarn next dev -H 127.0.0.1 -p ${WEB_PORT}`,
+    command: `corepack yarn next dev -H 127.0.0.1 -p ${WEB_PORT}`,
     url: baseURL,
     timeout: 120_000,
     reuseExistingServer: false,
