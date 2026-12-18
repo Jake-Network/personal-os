@@ -11,6 +11,7 @@ import json
 from datetime import date, timedelta
 
 from sqlalchemy import cast, delete, func, select
+from sqlalchemy import update as sql_update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -422,8 +423,11 @@ def purge(session: Session, page_id: int) -> None:
     ids = _subtree_ids(session, page.id)
     if session.scalar(select(func.count()).select_from(Page).where(Page.id.in_(ids), Page.trashed_at.is_(None))):
         raise PageConflict("subtree_not_in_trash")
+    # Only the batch trashed together with it goes; descendants trashed separately stay in the trash as roots.
+    doomed = list(session.scalars(select(Page.id).where(Page.id.in_(ids), Page.trashed_with_id == page.trashed_with_id)))
+    session.execute(sql_update(Page).where(Page.parent_id.in_(doomed), Page.id.not_in(doomed)).values(parent_id=None))
     # Revisions, attachments and receipts cascade; the parent FK is checked at statement end.
-    session.execute(delete(Page).where(Page.id.in_(ids), Page.trashed_at.is_not(None)))
+    session.execute(delete(Page).where(Page.id.in_(doomed)))
     session.commit()
 
 

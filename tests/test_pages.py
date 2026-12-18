@@ -363,6 +363,21 @@ def test_purge_requires_trash_and_removes_everything(client, session):
     assert session.scalars(select(PageRevision).where(PageRevision.page_id == survivor["id"])).all()
 
 
+def test_purge_keeps_descendants_trashed_separately(client, session):
+    root = new(client, title="루트")
+    child = new(client, title="따로 버린 자식", parent_id=root["id"])
+    grandchild = new(client, title="손자", parent_id=child["id"])
+    sibling = new(client, title="같이 버린 자식", parent_id=root["id"])
+    client.post(f"/api/pages/{child['id']}/trash")
+    client.post(f"/api/pages/{root['id']}/trash")
+    assert client.delete(f"/api/pages/{root['id']}").status_code == 204
+    assert client.get(f"/api/pages/{sibling['id']}").status_code == 404
+    assert [p["title"] for p in client.get("/api/pages/trash").json()] == ["따로 버린 자식"]
+    restored = client.post(f"/api/pages/{child['id']}/restore").json()
+    assert restored["parent_id"] is None and restored["trashed_at"] is None
+    assert client.get(f"/api/pages/{grandchild['id']}").json()["parent_id"] == child["id"]
+
+
 # ---- fixed properties -----------------------------------------------------------------------------
 
 def test_fixed_properties_validate_and_normalise(client):
