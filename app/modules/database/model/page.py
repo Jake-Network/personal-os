@@ -4,7 +4,7 @@ Phase 1 keeps pages local: no advisor tool, sharing policy or index reads them.
 """
 from datetime import date, datetime
 
-from sqlalchemy import JSON, Date, ForeignKey, Index, Integer, LargeBinary, String, text
+from sqlalchemy import JSON, Date, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.modules.database.model.base import Base, UTCDateTime, utcnow
@@ -38,8 +38,35 @@ class Page(Base):
     trashed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), index=True)
     # The page whose trashing took this one along; restoring that page brings back only this group.
     trashed_with_id: Mapped[int | None] = mapped_column(Integer)
+    # Set when the page is pinned to the sidebar's favorites; the time orders them.
+    favorited_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
+
+
+class PageBlock(Base):
+    """Derived, disposable: the text of each block of the current body, rebuilt on every save (body search)."""
+    __tablename__ = "page_blocks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    page_id: Mapped[int] = mapped_column(ForeignKey("pages.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int] = mapped_column(Integer)
+    # The editor's block ID; it can change when a block is dragged or pasted, so nothing refers to it durably.
+    block_id: Mapped[str | None] = mapped_column(String(64))
+    type: Mapped[str] = mapped_column(String(32))
+    text: Mapped[str] = mapped_column(Text)
+
+
+class PageLink(Base):
+    """Derived, disposable: the records (and pages) the current body mentions, rebuilt on every save (backlinks)."""
+    __tablename__ = "page_links"
+    __table_args__ = (
+        UniqueConstraint("page_id", "target_table", "target_id", name="uq_page_links_target"),
+        Index("ix_page_links_target", "target_table", "target_id"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    page_id: Mapped[int] = mapped_column(ForeignKey("pages.id", ondelete="CASCADE"))
+    target_table: Mapped[str] = mapped_column(String(40))
+    target_id: Mapped[int] = mapped_column(Integer)
 
 
 class PageRevision(Base):

@@ -1,0 +1,983 @@
+[
+ {
+  "name": "paragraphs",
+  "doc": {
+   "type": "doc",
+   "content": [
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "text",
+       "text": "첫 문단"
+      }
+     ]
+    },
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "text",
+       "text": "둘째 문단"
+      }
+     ]
+    }
+   ]
+  },
+  "markdown": "첫 문단\n\n둘째 문단"
+ },
+ {
+  "name": "headings",
+  "doc": {
+   "type": "doc",
+   "content": [
+    {
+     "type": "heading",
+     "attrs": {
+      "level": 1
+     },
+     "content": [
+      {
+       "type": "text",
+       "text": "제목 1"
+      }
+     ]
+    },
+    {
+     "type": "heading",
+     "attrs": {
+      "level": 2
+     },
+     "content": [
+      {
+       "type": "text",
+       "text": "제목 2"
+      }
+     ]
+    },
+    {
+     "type": "heading",
+     "attrs": {
+      "level": 3
+     },
+     "content": [
+      {
+       "type": "text",
+       "text": "제목 3"
+      }
+     ]
+    }
+   ]
+  },
+  "markdown": "# 제목 1\n\n## 제목 2\n\n### 제목 3"
+ },
+ {
+  "name": "inline marks",
+  "doc": {
+   "type": "doc",
+   "content": [
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "text",
+       "text": "굵게",
+       "marks": [
+        {
+         "type": "bold"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "text",
+       "text": "기울임",
+       "marks": [
+        {
+         "type": "italic"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "text",
+       "text": "취소",
+       "marks": [
+        {
+         "type": "strike"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "text",
+       "text": "코드",
+       "marks": [
+        {
+         "type": "code"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "text",
+       "text": "형광",
+       "marks": [
+        {
+         "type": "highlight"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "markdown": "**굵게** *기울임* ~~취소~~ `코드` ==형광=="
+ },
+ {
+  "name": "nested marks",
+  "doc": {
+   "type": "doc",
+   "content": [
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "text",
+       "text": "굵고 기울임",
+       "marks": [
+        {
+         "type": "bold"
+        },
+        {
+         "type": "italic"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " 보통"
+      }
+     ]
+    }
+   ]
+  },
+  "markdown": "***굵고 기울임*** 보통"
+ },
+ {
+  "name": "korean next to marks",
+  "doc": {
+   "type": "doc",
+   "content": [
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "text",
+       "text": "\"인용\"",
+       "marks": [
+        {
+         "type": "bold"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": "이라고 했다"
+      }
+     ]
+    }
+   ]
+  },
+  "markdown": "**\"인용\"**이라고 했다"
+ },
+ {
+  "name": "link",
+  "doc": {
+   "type": "doc",
+   "content": [
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "text",
+       "text": "링크",
+       "marks": [
+        {
+         "type": "link",
+         "attrs": {
+          "href": "https://example.com/a_(b)"
+         }
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " 뒤"
+      }
+     ]
+    }
+   ]
+  },
+  "markdown": "[링크](https://example.com/a_(b)) 뒤"
+ },
+ {
+  "name": "escaped characters",
+  "doc": {
+   "type": "doc",
+   "content": [
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "text",
+       "text": "별*표 _밑줄_ [대괄호] ~물결~ `백틱` a==b <태그> & 앰퍼"
+      }
+     ]
+    }
+   ]
+  },
+  "markdown": "별\\*표 \\_밑줄\\_ \\[대괄호\\] \\~물결\\~ \\`백틱\\` a\\=\\=b &lt;태그&gt; &amp; 앰퍼"
+ },
+ {
+  "name": "line starts",
+  "doc": {
+   "type": "doc",
+   "content": [
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "text",
+       "text": "# 제목 아님"
+      }
+     ]
+    },
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "text",
+       "text": "- 목록 아님"
+      }
+     ]
+    },
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "text",
+       "text": "1. 번호 아님"
+      }
+     ]
+    },
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "text",
+       "text": "---"
+      }
+     ]
+    },
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "text",
+       "text": "| 표 아님"
+      }
+     ]
+    }
+   ]
+  },
+  "markdown": "\\# 제목 아님\n\n\\- 목록 아님\n\n1\\. 번호 아님\n\n\\---\n\n\\| 표 아님"
+ },
+ {
+  "name": "hard breaks",
+  "doc": {
+   "type": "doc",
+   "content": [
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "text",
+       "text": "첫 줄"
+      },
+      {
+       "type": "hardBreak"
+      },
+      {
+       "type": "text",
+       "text": "둘째 줄"
+      }
+     ]
+    }
+   ]
+  },
+  "markdown": "첫 줄  \n둘째 줄"
+ },
+ {
+  "name": "empty paragraphs",
+  "doc": {
+   "type": "doc",
+   "content": [
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "text",
+       "text": "위"
+      }
+     ]
+    },
+    {
+     "type": "paragraph"
+    },
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "text",
+       "text": "아래"
+      }
+     ]
+    }
+   ]
+  },
+  "markdown": "위\n\n&nbsp;\n\n아래"
+ },
+ {
+  "name": "bullet list nested",
+  "doc": {
+   "type": "doc",
+   "content": [
+    {
+     "type": "bulletList",
+     "content": [
+      {
+       "type": "listItem",
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "하나"
+          }
+         ]
+        },
+        {
+         "type": "bulletList",
+         "content": [
+          {
+           "type": "listItem",
+           "content": [
+            {
+             "type": "paragraph",
+             "content": [
+              {
+               "type": "text",
+               "text": "하나-하나"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "listItem",
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "둘"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "markdown": "- 하나\n  - 하나-하나\n- 둘"
+ },
+ {
+  "name": "ordered list",
+  "doc": {
+   "type": "doc",
+   "content": [
+    {
+     "type": "orderedList",
+     "attrs": {
+      "start": 3
+     },
+     "content": [
+      {
+       "type": "listItem",
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "셋"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "listItem",
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "넷"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "markdown": "3. 셋\n4. 넷"
+ },
+ {
+  "name": "task list",
+  "doc": {
+   "type": "doc",
+   "content": [
+    {
+     "type": "taskList",
+     "content": [
+      {
+       "type": "taskItem",
+       "attrs": {
+        "checked": false
+       },
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "할 일"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "taskItem",
+       "attrs": {
+        "checked": true
+       },
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "끝낸 일"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "markdown": "- [ ] 할 일\n- [x] 끝낸 일"
+ },
+ {
+  "name": "quote",
+  "doc": {
+   "type": "doc",
+   "content": [
+    {
+     "type": "blockquote",
+     "content": [
+      {
+       "type": "paragraph",
+       "content": [
+        {
+         "type": "text",
+         "text": "인용 첫 문단"
+        }
+       ]
+      },
+      {
+       "type": "paragraph",
+       "content": [
+        {
+         "type": "text",
+         "text": "인용 둘째"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "markdown": "> 인용 첫 문단\n>\n> 인용 둘째"
+ },
+ {
+  "name": "code block",
+  "doc": {
+   "type": "doc",
+   "content": [
+    {
+     "type": "codeBlock",
+     "attrs": {
+      "language": "python"
+     },
+     "content": [
+      {
+       "type": "text",
+       "text": "def f():\n    return `x`"
+      }
+     ]
+    }
+   ]
+  },
+  "markdown": "```python\ndef f():\n    return `x`\n```"
+ },
+ {
+  "name": "code block with fence",
+  "doc": {
+   "type": "doc",
+   "content": [
+    {
+     "type": "codeBlock",
+     "attrs": {
+      "language": null
+     },
+     "content": [
+      {
+       "type": "text",
+       "text": "```\nx\n```"
+      }
+     ]
+    }
+   ]
+  },
+  "markdown": "````\n```\nx\n```\n````"
+ },
+ {
+  "name": "rule",
+  "doc": {
+   "type": "doc",
+   "content": [
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "text",
+       "text": "위"
+      }
+     ]
+    },
+    {
+     "type": "horizontalRule"
+    },
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "text",
+       "text": "아래"
+      }
+     ]
+    }
+   ]
+  },
+  "markdown": "위\n\n---\n\n아래"
+ },
+ {
+  "name": "callouts",
+  "doc": {
+   "type": "doc",
+   "content": [
+    {
+     "type": "callout",
+     "attrs": {
+      "kind": "note"
+     },
+     "content": [
+      {
+       "type": "paragraph",
+       "content": [
+        {
+         "type": "text",
+         "text": "note 내용"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "callout",
+     "attrs": {
+      "kind": "tip"
+     },
+     "content": [
+      {
+       "type": "paragraph",
+       "content": [
+        {
+         "type": "text",
+         "text": "tip 내용"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "callout",
+     "attrs": {
+      "kind": "warning"
+     },
+     "content": [
+      {
+       "type": "paragraph",
+       "content": [
+        {
+         "type": "text",
+         "text": "warning 내용"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "markdown": "> [!NOTE]\n> note 내용\n\n> [!TIP]\n> tip 내용\n\n> [!WARNING]\n> warning 내용"
+ },
+ {
+  "name": "toggle",
+  "doc": {
+   "type": "doc",
+   "content": [
+    {
+     "type": "details",
+     "attrs": {
+      "open": false
+     },
+     "content": [
+      {
+       "type": "detailsSummary",
+       "content": [
+        {
+         "type": "text",
+         "text": "접힌 제목"
+        }
+       ]
+      },
+      {
+       "type": "detailsContent",
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "숨은 내용"
+          }
+         ]
+        },
+        {
+         "type": "bulletList",
+         "content": [
+          {
+           "type": "listItem",
+           "content": [
+            {
+             "type": "paragraph",
+             "content": [
+              {
+               "type": "text",
+               "text": "목록"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "markdown": "<details>\n<summary>접힌 제목</summary>\n\n숨은 내용\n\n- 목록\n\n</details>"
+ },
+ {
+  "name": "table",
+  "doc": {
+   "type": "doc",
+   "content": [
+    {
+     "type": "table",
+     "content": [
+      {
+       "type": "tableRow",
+       "content": [
+        {
+         "type": "tableHeader",
+         "content": [
+          {
+           "type": "paragraph",
+           "content": [
+            {
+             "type": "text",
+             "text": "이름"
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "type": "tableHeader",
+         "content": [
+          {
+           "type": "paragraph",
+           "content": [
+            {
+             "type": "text",
+             "text": "값"
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "tableRow",
+       "content": [
+        {
+         "type": "tableCell",
+         "content": [
+          {
+           "type": "paragraph",
+           "content": [
+            {
+             "type": "text",
+             "text": "가"
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "type": "tableCell",
+         "content": [
+          {
+           "type": "paragraph",
+           "content": [
+            {
+             "type": "text",
+             "text": "1 | 2"
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "markdown": "| 이름  | 값      |\n| --- | ------ |\n| 가   | 1 \\| 2 |"
+ },
+ {
+  "name": "image",
+  "doc": {
+   "type": "doc",
+   "content": [
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "text",
+       "text": "그림 위"
+      }
+     ]
+    },
+    {
+     "type": "image",
+     "attrs": {
+      "attachmentId": 12,
+      "alt": "그림 설명",
+      "title": "제목"
+     }
+    }
+   ]
+  },
+  "markdown": "그림 위\n\n![그림 설명](/api/pages/attachments/12/content \"제목\")"
+ },
+ {
+  "name": "mentions",
+  "doc": {
+   "type": "doc",
+   "content": [
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "text",
+       "text": "목표 "
+      },
+      {
+       "type": "recordMention",
+       "attrs": {
+        "table": "goals",
+        "id": 3,
+        "label": "이직 준비"
+       }
+      },
+      {
+       "type": "text",
+       "text": " 와 페이지 "
+      },
+      {
+       "type": "recordMention",
+       "attrs": {
+        "table": "pages",
+        "id": 41,
+        "label": "회고 [초안]"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "markdown": "목표 [이직 준비](pos://goals/3) 와 페이지 [회고 \\[초안\\]](pos://pages/41)"
+ },
+ {
+  "name": "mixed journal",
+  "doc": {
+   "type": "doc",
+   "content": [
+    {
+     "type": "heading",
+     "attrs": {
+      "level": 2
+     },
+     "content": [
+      {
+       "type": "text",
+       "text": "오늘"
+      }
+     ]
+    },
+    {
+     "type": "paragraph",
+     "content": [
+      {
+       "type": "text",
+       "text": "아침에 "
+      },
+      {
+       "type": "text",
+       "text": "운동",
+       "marks": [
+        {
+         "type": "bold"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": "을 했다."
+      }
+     ]
+    },
+    {
+     "type": "taskList",
+     "content": [
+      {
+       "type": "taskItem",
+       "attrs": {
+        "checked": true
+       },
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "이력서 보내기"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "taskItem",
+       "attrs": {
+        "checked": false
+       },
+       "content": [
+        {
+         "type": "paragraph",
+         "content": [
+          {
+           "type": "text",
+           "text": "면접 준비"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "callout",
+     "attrs": {
+      "kind": "tip"
+     },
+     "content": [
+      {
+       "type": "paragraph",
+       "content": [
+        {
+         "type": "text",
+         "text": "내일은 일찍 자기"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "markdown": "## 오늘\n\n아침에 **운동**을 했다.\n\n- [x] 이력서 보내기\n- [ ] 면접 준비\n\n> [!TIP]\n> 내일은 일찍 자기"
+ }
+]

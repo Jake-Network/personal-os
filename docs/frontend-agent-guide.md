@@ -11,9 +11,11 @@
 - 대시보드는 중요한 상태와 다가오는 일정을 빠르게 파악하는 곳이다. 요약에서 관련 데이터 관리·상담으로 이어지게 한다. 대시보드 조회를 위해 LLM을 호출하지 않는다.
 - 상담은 질문·답변뿐 아니라 공유 범위, 사용한 데이터, 인용 근거와 승인할 제안을 함께 확인하는 작업 공간이다. 답변과 근거 패널의 연결을 유지한다.
 - 재무 화면은 통화·기준일·출처·기록 범위를 보여주고, 커리어·일정·목표 화면은 진행 상태와 다음 행동을 보여준다. 각 도메인의 의미를 무시한 범용 표만으로 모든 경험을 대체하지 않는다.
-- 기억은 `/settings/memory`의 `AI가 아는 나`, 결정·회고는 `/reflect`, 플레이북은 `/reflect/playbooks`, 상담 방식·자동 학습·자동 기록 시작값은 `/settings/agent`에서 관리한다. 승인 대기·회고할 결정·알림은 `/review`(검토함) 한곳에 모으고 `/approvals`, `/inbox`는 이곳으로 연결한다. 알림은 이 기기 전용이며 신호·브리핑·학습 제안·예약 중지·실패를 서로 다른 상태로 표시하고 다음 행동 링크를 둔다. `/memory`, `/reflect/memory`는 기억 화면으로 연결한다. 장부는 `/finance/cashflow`에서 원본 종류와 ID를 함께 보존하며 `/finance/transactions`의 기존 링크도 이어받는다.
+- 기억은 `/settings/memory`의 `AI가 아는 나`, 결정·회고는 `/reflect`, 노트·일기는 `/reflect/notes`(아래 기록 워크스페이스), 플레이북은 `/reflect/playbooks`, 상담 방식·자동 학습·자동 기록 시작값은 `/settings/agent`에서 관리한다. 승인 대기·회고할 결정·알림은 `/review`(검토함) 한곳에 모으고 `/approvals`, `/inbox`는 이곳으로 연결한다. 알림은 이 기기 전용이며 신호·브리핑·학습 제안·예약 중지·실패를 서로 다른 상태로 표시하고 다음 행동 링크를 둔다. `/memory`, `/reflect/memory`는 기억 화면으로 연결한다. 장부는 `/finance/cashflow`에서 원본 종류와 ID를 함께 보존하며 `/finance/transactions`의 기존 링크도 이어받는다.
 - 기억·의사결정 기록은 사용자의 확인과 회고를 돕는다. 모델이 제안한 기억, 확정된 기억, 예상 결과와 실제 결과를 구별한다.
 - 한국어 UI와 기존 앱 셸을 기본으로 한다. 내비게이션은 영역(홈·상담·할 일·일정·자산·커리어·기록·회고·문서함·설정) 단위이며 영역 안의 화면은 라우트 탭(`AreaLayout`, `PageTabs`)으로 나눈다. DB 테이블을 그대로 메뉴로 노출하지 않는다. 좁은 화면에서는 하단 탭바와 더보기 메뉴를 쓰며, 상담 목록, 입력창과 근거를 사용할 수 있게 한다. 키보드 탐색, 입력 라벨, 포커스, dialog/sheet 제목과 아이콘 버튼의 접근 가능한 이름을 챙긴다.
+
+- 기록 워크스페이스(`/reflect/notes`, `features/pages/`)는 영역 탭 화면이 아니라 전체 폭 레이아웃(왼쪽 페이지 트리 + 캔버스)을 쓰며 상단에 같은 기록·회고 탭을 둔다. 레이아웃(`NotesWorkspace`)이 트리·펼침 상태·빠른 검색(⌘/Ctrl+K, 편집기 안에서는 ⌘/Ctrl+P)을 소유한다. 페이지 편집은 `PageSession`이 스냅샷으로 시작하며 저장 후 캐시가 바뀌어도 편집기를 다시 만들지 않는다. 저장은 `hooks/save-queue.ts`(디바운스·요청 하나만 진행·응답 없는 저장은 같은 요청 ID로 재시도·버전 충돌이면 멈추고 미저장 내용 보존)를 거친다. 본문 마크다운의 원본은 서버 직렬화기이고 편집기 변환은 가져오기·미리보기용이다(`server-markdown.test.ts`가 표기를 맞춘다).
 
 <a id="ui"></a>
 
@@ -80,7 +82,7 @@
 
 검증 명령은 [프런트엔드 지침](../frontend/AGENTS.md#검증과-유지)을 참고하고 `frontend/`에서 실행한다. API 재생성은 실행 중인 백엔드의 `/openapi.json` 또는 `OPENAPI_TARGET`으로 지정한 저장된 스키마를 사용한다. 개인 운영 DB를 검증에 사용하지 않는다.
 
-- 최소 검증은 변경 영향에 맞춰 선택한다. 포맷·시간대는 `src/lib/utils/format.test.ts`·`zoned.test.ts`, 달력은 `src/components/calendar/calendar-utils.test.ts`·`src/features/plan/calendar-sources.test.ts`, 레코드 갱신 payload는 `src/features/personal-data/hooks/use-resource.test.ts`, SSE는 `src/api-client/event-stream.test.ts`, 실행 이벤트 재연결은 `src/features/advisor/run-events.test.ts`, 오류는 `src/api-client/api-error.test.ts`, 재무 표시는 `src/features/finance/presentation.test.ts`, Sheets 입력은 `src/features/holdings/api.test.ts`, 스키마 폼은 `src/features/personal-data/utils/schema-fields.test.ts`를 출발점으로 삼는다.
+- 최소 검증은 변경 영향에 맞춰 선택한다. 포맷·시간대는 `src/lib/utils/format.test.ts`·`zoned.test.ts`, 달력은 `src/components/calendar/calendar-utils.test.ts`·`src/features/plan/calendar-sources.test.ts`, 레코드 갱신 payload는 `src/features/personal-data/hooks/use-resource.test.ts`, SSE는 `src/api-client/event-stream.test.ts`, 실행 이벤트 재연결은 `src/features/advisor/run-events.test.ts`, 오류는 `src/api-client/api-error.test.ts`, 재무 표시는 `src/features/finance/presentation.test.ts`, Sheets 입력은 `src/features/holdings/api.test.ts`, 스키마 폼은 `src/features/personal-data/utils/schema-fields.test.ts`, 기록 워크스페이스는 `src/features/pages/**/*.test.ts`(저장 큐, 트리, 보기, 편집기 마크다운 왕복, 서버 마크다운 표기)와 `e2e/notes.spec.ts`를 출발점으로 삼는다.
 - 화면을 변경했다면 가능한 환경에서 데스크톱·좁은 화면, 데이터 없음·로딩·실패, 긴 한국어 제목·큰 금액·중복 제출 등 관련 상태를 확인한다. 정적 검사와 단위 테스트 통과를 브라우저 검증으로 보고하지 않는다.
 - 실시간 LLM·OAuth·Google Sheets 검증과 모킹된 테스트를 구별한다. 문서만 수정한 경우에는 링크·경로·명령과 코드의 일치 및 diff를 확인한다.
 - 루트에는 공통 제품·보안·데이터 원칙을, `frontend/AGENTS.md`에는 핵심 프런트엔드 지침을, 이 문서에는 작업별 상세를 관리한다. 라우팅·공용 클라이언트·API 생성·주요 UX 변경 시 두 문서의 관련 항목을 함께 확인하고 오래된 지침을 수정한다.

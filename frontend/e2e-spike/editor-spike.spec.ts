@@ -69,6 +69,27 @@ async function paste(page: Page, data: Record<string, string>) {
   }, data);
 }
 
+/** The accessible names of the open suggestion menu's options. */
+const optionNames = (page: Page) =>
+  page
+    .getByRole('listbox')
+    .getByRole('option')
+    .evaluateAll(options => options.map(option => option.getAttribute('aria-label')));
+
+/** Pastes a file the way a browser does for a copied screenshot. */
+async function pasteFile(page: Page, name: string, type: string) {
+  await page.evaluate(
+    ([fileName, fileType]) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([new Uint8Array([137, 80, 78, 71])], fileName, { type: fileType }));
+      document
+        .querySelector('.notes-editor')!
+        .dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }));
+    },
+    [name, type],
+  );
+}
+
 /** Drags the block's handle onto the top edge of the target block. */
 async function dragBlock(page: Page, source: string, target: string) {
   await editor(page).locator(source).first().hover();
@@ -154,10 +175,11 @@ test('the slash menu filters by Korean text, inserts with the keyboard and close
   await clear(page);
   await page.keyboard.type('/');
   const menu = page.getByRole('listbox');
-  await expect(menu.getByRole('option')).toHaveCount(15);
+  await expect(menu.getByRole('option')).toHaveCount(16);
+  await expect(menu.getByRole('group', { name: '기본 블록' })).toBeVisible();
 
   await page.keyboard.type('제목');
-  await expect(menu.getByRole('option')).toHaveText(['제목 1', '제목 2', '제목 3']);
+  await expect.poll(() => optionNames(page)).toEqual(['제목 1', '제목 2', '제목 3']);
   await page.keyboard.press('ArrowDown');
   await expect(menu.getByRole('option', { name: '제목 2' })).toHaveAttribute('aria-selected', 'true');
   await expect(editor(page)).toHaveAttribute('aria-activedescendant', (await menu.getByRole('option', { name: '제목 2' }).getAttribute('id'))!);
@@ -330,7 +352,10 @@ test('pasted HTML keeps its structure, runs no script, and gets unique block IDs
     'text/plain': 'x',
   });
   const json = await documentJson(page);
-  expect(json.content!.map(node => node.type)).toEqual(expect.arrayContaining(['heading', 'paragraph', 'bulletList', 'image']));
+  expect(json.content!.map(node => node.type)).toEqual(expect.arrayContaining(['heading', 'paragraph', 'bulletList']));
+  // External images never become image nodes: an image block only refers to an uploaded attachment.
+  expect(json.content!.map(node => node.type)).not.toContain('image');
+  expect(JSON.stringify(json)).not.toContain('example.invalid');
   expect(JSON.stringify(json)).not.toContain('javascript:');
   expect(await page.evaluate(() => (window as unknown as { __xss?: number }).__xss ?? null)).toBeNull();
   await expectUniqueBlockIds(page);
@@ -344,15 +369,18 @@ test('exporting to markdown and loading it back keeps the content and leaves uni
   await expectUniqueBlockIds(page);
 });
 
-test('the toolbar reflects and toggles marks on the selection', async ({ page }) => {
+test('the floating toolbar reflects and toggles marks on the selection', async ({ page }) => {
   await clear(page);
   await page.keyboard.type('서식 시험');
+  const toolbar = page.getByRole('toolbar', { name: '서식' });
+  await expect(toolbar).toBeHidden();
   await page.keyboard.press(`${MOD}+a`);
-  const bold = page.getByRole('button', { name: '굵게' });
+  await expect(toolbar).toBeVisible();
+  const bold = toolbar.getByRole('button', { name: '굵게' });
   await expect(bold).toHaveAttribute('aria-pressed', 'false');
   await bold.click();
   await expect(bold).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: '하이라이트' }).click();
+  await toolbar.getByRole('button', { name: '하이라이트' }).click();
   expect((await markdown(page)).trim()).toBe('**==서식 시험==**');
   await page.getByRole('button', { name: '실행 취소' }).click();
   await page.getByRole('button', { name: '실행 취소' }).click();
@@ -364,4 +392,179 @@ test('the page does not scroll sideways on a narrow screen', async ({ page }) =>
   await expect(editor(page)).toBeVisible();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
+});
+
+test('the slash menu finds blocks by English aliases and a short form, and the "+" button opens it below a block', async ({ page }) => {
+  await clear(page);
+  await page.keyboard.type('/h1');
+  await expect.poll(() => optionNames(page)).toEqual(['제목 1']);
+  await page.keyboard.press('Enter');
+  await expect(editor(page).locator('h1')).toHaveAttribute('data-placeholder', '제목 1');
+  await page.keyboard.type('영어로 찾은 제목');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('/todo');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('할 일 항목');
+  await expect(editor(page).locator('ul[data-type="taskList"] li > div')).toHaveText('할 일 항목');
+
+  await editor(page).locator('> h1').hover();
+  await page.getByRole('button', { name: '아래에 블록 추가' }).click();
+  await expect(page.getByRole('listbox')).toBeVisible();
+  await page.keyboard.type('quote');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('더하기로 만든 인용');
+  expect(await markdown(page)).toContain('# 영어로 찾은 제목\n\n> 더하기로 만든 인용\n\n- [ ] 할 일 항목');
+  await expectUniqueBlockIds(page);
+});
+
+test('the block menu duplicates, turns into another kind and deletes, and every block keeps a unique ID', async ({ page }) => {
+  const before = await topBlocks(page);
+  await editor(page).locator('> blockquote').hover();
+  await page.locator('.block-drag-handle').click();
+  const menu = page.getByRole('menu', { name: '블록 메뉴' });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: '삭제' })).toBeFocused();
+  await menu.getByRole('menuitem', { name: '복제' }).click();
+  await expect(menu).toBeHidden();
+  await expect(editor(page).locator('> blockquote')).toHaveCount(2);
+  await expectUniqueBlockIds(page);
+
+  // Turn the copy (the second quote) into a heading, then delete it: the page is back to where it started.
+  await editor(page).locator('> blockquote').nth(1).hover();
+  await page.locator('.block-drag-handle').click();
+  await page.getByRole('menuitem', { name: '제목 2' }).click();
+  await expect(editor(page).locator('> blockquote')).toHaveCount(1);
+  await expect(editor(page).locator('> h2').nth(1)).toHaveText('인용문입니다.');
+
+  await editor(page).locator('> h2').nth(1).hover();
+  await page.locator('.block-drag-handle').click();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('menuitem', { name: '복제' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toBeHidden();
+  await editor(page).locator('> h2').nth(1).hover();
+  await page.locator('.block-drag-handle').click();
+  await page.getByRole('menuitem', { name: '삭제' }).click();
+  expect(await topBlocks(page)).toEqual(before);
+});
+
+test('Mod-Shift-Arrow moves the current block and Mod-D duplicates it', async ({ page }) => {
+  const before = await topBlocks(page);
+  await editor(page).locator('> blockquote').click();
+  await page.keyboard.press(`${MOD}+Shift+ArrowUp`);
+  let after = await topBlocks(page);
+  expect(after[5]).toBe(before[6]);
+  expect(after[6]).toBe(before[5]);
+  await editor(page).focus();
+  await page.keyboard.press(`${MOD}+Shift+ArrowDown`);
+  await page.keyboard.press(`${MOD}+Shift+ArrowDown`);
+  after = await topBlocks(page);
+  expect(after[7]).toBe(before[6]);
+  // Reading the JSON panel moved focus to its button; the cursor comes back to where it was in the quote.
+  await editor(page).focus();
+  await page.keyboard.type(' 그대로');
+  await expect(editor(page).locator('> blockquote')).toHaveText('인용문입니다. 그대로');
+
+  await editor(page).focus();
+  await page.keyboard.press(`${MOD}+d`);
+  await expect(editor(page).locator('> blockquote')).toHaveCount(2);
+  await expectUniqueBlockIds(page);
+});
+
+test('the link box accepts http, https and mailto only, and Mod-K opens it', async ({ page }) => {
+  await clear(page);
+  await page.keyboard.type('링크 글자');
+  await page.keyboard.press(`${MOD}+a`);
+  await page.keyboard.press(`${MOD}+k`);
+  const box = page.getByRole('textbox', { name: '링크 주소' });
+  await expect(box).toBeFocused();
+  await box.fill('javascript:alert(1)');
+  await box.press('Enter');
+  await expect(page.locator('#note-link-error')).toHaveText('http, https, mailto 주소만 넣을 수 있습니다.');
+  await expect(box).toHaveAttribute('aria-invalid', 'true');
+  await box.fill('example.com/a');
+  await box.press('Enter');
+  await expect(box).toBeHidden();
+  expect((await markdown(page)).trim()).toBe('[링크 글자](https://example.com/a)');
+
+  await editor(page).locator('a').click();
+  await page.keyboard.press(`${MOD}+k`);
+  await expect(box).toHaveValue('https://example.com/a');
+  await box.fill('');
+  await box.press('Enter');
+  expect((await markdown(page)).trim()).toBe('링크 글자');
+});
+
+test('typing @ or [[ picks a page, inserts a mention chip, and the chip opens the page and follows live titles', async ({ page }) => {
+  await clear(page);
+  await page.keyboard.type('참고 @독서');
+  await expect.poll(() => optionNames(page)).toEqual(['독서 노트']);
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('그리고 [[주간');
+  await expect.poll(() => optionNames(page)).toEqual(['주간 회고']);
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('[[없는 페이지');
+  await expect(page.getByRole('listbox')).toContainText("'없는 페이지'와 일치하는 페이지가 없습니다");
+  await page.keyboard.press('Escape');
+
+  // The unmatched '[[' stays as typed text (escaped in markdown so it is not read back as syntax).
+  expect(await markdown(page)).toContain('참고 [독서 노트](pos://pages/2) 그리고 [주간 회고](pos://pages/1) \\[\\[없는 페이지');
+  const chip = editor(page).locator('.record-mention[data-id="2"]');
+  await expect(chip).toHaveText('📚독서 노트');
+  await chip.click();
+  await expect(page.getByTestId('opened-mention')).toHaveText('열린 멘션: pages/2');
+
+  await page.getByRole('button', { name: '페이지 제목 바꾸기' }).click();
+  await expect(chip).toHaveText('📚독서 노트 (새 제목)');
+  // The live title is shown, not stored: the document keeps the label from when it was linked.
+  expect(await markdown(page)).toContain('[독서 노트](pos://pages/2)');
+});
+
+test('the slash menu creates a subpage and links it', async ({ page }) => {
+  await clear(page);
+  await page.keyboard.type('/하위');
+  await page.keyboard.press('Enter');
+  await expect(editor(page).locator('.record-mention')).toHaveText('새 하위 페이지');
+  expect(await markdown(page)).toMatch(/\[새 하위 페이지\]\(pos:\/\/pages\/\d+\)/);
+});
+
+test('a pasted image file is uploaded and stored as an attachment ID; a failed upload inserts nothing', async ({ page }) => {
+  await clear(page);
+  await page.keyboard.type('사진 위');
+  await pasteFile(page, 'shot.png', 'image/png');
+  await expect(page.getByRole('status').filter({ hasText: '이미지를 올리는 중' })).toBeVisible();
+  const image = editor(page).locator('img[data-attachment-id]');
+  await expect(image).toHaveAttribute('src', /^\/api\/pages\/attachments\/\d+\/content$/);
+  const json = await documentJson(page);
+  const node = json.content!.find(child => child.type === 'image')!;
+  expect(Object.keys(node.attrs!).sort()).toEqual(['alt', 'attachmentId', 'id', 'title']);
+  expect(await markdown(page)).toMatch(/사진 위\n\n!\[\]\(\/api\/pages\/attachments\/\d+\/content\)/);
+
+  await page.getByRole('button', { name: '업로드 실패 흉내' }).click();
+  await editor(page).locator('> p').first().click();
+  await pasteFile(page, 'broken.png', 'image/png');
+  await expect(page.getByText(/이미지를 올리지 못했습니다/)).toBeVisible();
+  await expect(editor(page).locator('img')).toHaveCount(1);
+  await expect(page.locator('.note-pending')).toHaveCount(0);
+});
+
+test('placeholders: the empty page, the focused empty line and empty headings', async ({ page }) => {
+  await clear(page);
+  await expect(editor(page).locator('> p.is-editor-empty')).toHaveCount(1);
+  await page.keyboard.type('첫 줄');
+  await page.keyboard.press('Enter');
+  await expect(editor(page).locator('> p.is-empty')).toHaveAttribute('data-placeholder', "'/'를 입력해 명령어 사용");
+  await page.keyboard.type('## ');
+  await page.keyboard.press('ArrowUp');
+  // The heading keeps its placeholder after the cursor leaves; the paragraph hint follows the cursor.
+  await expect(editor(page).locator('> h2')).toHaveAttribute('data-placeholder', '제목 2');
+});
+
+test('read-only mode shows no editing controls but mentions still open', async ({ page }) => {
+  await page.getByRole('button', { name: '읽기 전용' }).click();
+  await expect(editor(page)).toHaveAttribute('contenteditable', 'false');
+  await editor(page).locator('> blockquote').hover();
+  await expect(page.locator('.block-drag-handle')).toBeHidden();
+  await editor(page).locator('.record-mention[data-id="1"]').click();
+  await expect(page.getByTestId('opened-mention')).toHaveText('열린 멘션: goals/1');
 });

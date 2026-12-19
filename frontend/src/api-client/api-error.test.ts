@@ -13,6 +13,11 @@ describe('errorFromBody', () => {
     expect(e.message).toBe('balance: Input should be a valid decimal');
   });
 
+  it('keeps a structured detail code and its extra fields', () => {
+    const e = errorFromBody(409, { detail: { code: 'version_conflict', current_version: 4 } });
+    expect([e.status, e.code, e.extra]).toEqual([409, 'version_conflict', { current_version: 4 }]);
+  });
+
   it('falls back to the status code', () => {
     expect(errorFromBody(500, null).message).toBe('요청 실패 (500)');
   });

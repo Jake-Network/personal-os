@@ -7,7 +7,7 @@ from sqlalchemy import create_engine, inspect, text
 from app.modules.database.migration_manager import alembic_config
 
 
-HEAD = "0021_pages"
+HEAD = "0022_page_blocks_links"
 
 
 def test_agent_and_checkpoint_branches_have_one_successor(postgres_url):

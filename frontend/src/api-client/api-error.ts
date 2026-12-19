@@ -4,12 +4,15 @@ import { isAxiosError } from 'axios';
 export class ApiError extends Error {
   status: number;
   code?: string;
+  /** Extra fields of a structured `detail` (e.g. `current_version` on a version conflict). */
+  extra?: Record<string, unknown>;
 
-  constructor(status: number, message: string, code?: string) {
+  constructor(status: number, message: string, code?: string, extra?: Record<string, unknown>) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.extra = extra;
   }
 }
 
@@ -22,6 +25,10 @@ export function errorFromBody(status: number, body: unknown): ApiError {
   const b = (body ?? {}) as { message?: string; code?: string; detail?: unknown };
   if (b.message) return new ApiError(status, b.message, b.code);
   if (typeof b.detail === 'string') return new ApiError(status, b.detail);
+  if (b.detail && typeof b.detail === 'object' && !Array.isArray(b.detail) && typeof (b.detail as { code?: unknown }).code === 'string') {
+    const { code, ...extra } = b.detail as { code: string } & Record<string, unknown>;
+    return new ApiError(status, `요청 실패 (${status})`, code, extra);
+  }
   if (Array.isArray(b.detail)) {
     const msg = (b.detail as ValidationIssue[]).map(d => `${(d.loc ?? []).slice(1).join('.')}: ${d.msg}`).join('\n');
     return new ApiError(status, msg || '입력값을 확인하세요.');

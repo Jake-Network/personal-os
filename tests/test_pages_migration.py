@@ -1,4 +1,4 @@
-"""0021_pages adds four tables without touching existing rows and matches the ORM models."""
+"""0021_pages and 0022_page_blocks_links add page tables without touching existing rows and match the ORM models."""
 from alembic import command
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
@@ -8,7 +8,7 @@ import pytest
 from app.modules.database.migration_manager import alembic_config
 from app.modules.database.model import Base
 
-PAGE_TABLES = ("pages", "page_revisions", "page_attachments", "page_write_receipts")
+PAGE_TABLES = ("pages", "page_revisions", "page_attachments", "page_write_receipts", "page_blocks", "page_links")
 PREVIOUS = "0020_cashflow_rules_recurring"
 
 
@@ -67,8 +67,41 @@ def test_migrated_page_tables_match_models(postgres_url):
             assert {(tuple(fk["constrained_columns"]), fk["referred_table"], fk["options"].get("ondelete"))
                     for fk in inspector.get_foreign_keys(table)} == {
                 ((fk.parent.name,), fk.column.table.name, fk.ondelete) for fk in model.foreign_keys}, table
-            assert {i["name"] for i in inspector.get_indexes(table)} == {i.name for i in model.indexes}, table
+            # A unique constraint also shows up as an index; compare it with the model's constraints instead.
+            assert {i["name"] for i in inspector.get_indexes(table) if not i.get("duplicates_constraint")} == {
+                i.name for i in model.indexes}, table
+            assert {u["name"] for u in inspector.get_unique_constraints(table)} == {
+                c.name for c in model.constraints if c.__class__.__name__ == "UniqueConstraint"}, table
         journal = next(i for i in inspector.get_indexes("pages") if i["name"] == "uq_pages_journal_date")
         assert journal["unique"] and "journal" in journal["dialect_options"]["postgresql_where"]
+    finally:
+        engine.dispose()
+
+
+def test_blocks_links_revision_backfills_existing_bodies_and_tolerates_legacy_json(postgres_url):
+    config = alembic_config(postgres_url)
+    command.upgrade(config, "0021_pages")
+    engine = create_engine(postgres_url)
+    body = ('{"type": "doc", "content": [{"type": "paragraph", "attrs": {"id": "b-1"}, "content": ['
+            '{"type": "text", "text": "합성 본문 "}, {"type": "recordMention", "attrs": '
+            '{"table": "goals", "id": 7, "label": "목표"}}]}, {"type": "paragraph", "content": "broken"}]}')
+    try:
+        with engine.begin() as connection:
+            for page_id, content in ((1, body), (2, "{}"), (3, '{"type": "doc"}'), (4, "[1, 2]")):
+                connection.execute(text(
+                    "INSERT INTO pages (id, position, title, kind, tags, content, version, created_at, updated_at) "
+                    "VALUES (:id, :id, '합성', 'note', '[]', CAST(:content AS json), 1, '2026-12-19', '2026-12-19')"),
+                    {"id": page_id, "content": content})
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            blocks = connection.execute(text("SELECT page_id, position, block_id, type, text FROM page_blocks")).all()
+            assert [tuple(b) for b in blocks] == [(1, 0, "b-1", "paragraph", "합성 본문 목표")]
+            links = connection.execute(text("SELECT page_id, target_table, target_id FROM page_links")).all()
+            assert [tuple(link) for link in links] == [(1, "goals", 7)]
+            assert connection.execute(text("SELECT count(*) FROM pages WHERE favorited_at IS NULL")).scalar_one() == 4
+        command.downgrade(config, "0021_pages")
+        with engine.begin() as connection:
+            assert not {"page_blocks", "page_links"} & set(inspect(connection).get_table_names())
+            assert connection.execute(text("SELECT count(*) FROM pages")).scalar_one() == 4
     finally:
         engine.dispose()
