@@ -12,6 +12,7 @@ export * from './jobs/jobs';
 export * from './locale/locale';
 export * from './market-data/market-data';
 export * from './memory/memory';
+export * from './pages/pages';
 export * from './personal-data/personal-data';
 export * from './playbooks/playbooks';
 export * from './portfolio/portfolio';

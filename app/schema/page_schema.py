@@ -20,7 +20,7 @@ class PageFields(BaseModel):
     project_id: int | None = None
     application_id: int | None = None
     decision_id: int | None = None
-    # Opaque editor document; the block structure is decided by the editor spike.
+    # ProseMirror document JSON (design D2); the server validates and normalises it.
     content: dict[str, Any] | None = None
 
 
@@ -46,6 +46,14 @@ class RevisionRestore(BaseModel):
     expected_version: int = Field(ge=1)
 
 
+class PageDuplicate(BaseModel):
+    request_id: str = RequestId
+
+
+class PageFavorite(BaseModel):
+    favorite: bool
+
+
 class JournalOpen(BaseModel):
     record_date: date | None = None  # defaults to today in PERSONAL_OS_TIMEZONE
 
@@ -66,8 +74,21 @@ class PageSummary(BaseModel):
     decision_id: int | None
     version: int
     trashed_at: datetime | None
+    favorited_at: datetime | None
     created_at: datetime
     updated_at: datetime
+
+
+class PageSearchItem(PageSummary):
+    # The first body block that matched, when the title did not; local display only.
+    snippet: str | None = None
+    block_id: str | None = None
+
+
+class PageReference(BaseModel):
+    """A page that mentions or links a record, with the text of the mentioning block."""
+    page: PageSummary
+    context: str | None = None
 
 
 class PageDetail(PageSummary):

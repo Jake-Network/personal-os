@@ -21,6 +21,8 @@ const ROUTES = [
   '/career/timeline',
   '/career/criteria',
   '/reflect',
+  '/reflect/notes',
+  '/reflect/notes/journal',
   '/reflect/reviews',
   '/reflect/playbooks',
   '/documents',

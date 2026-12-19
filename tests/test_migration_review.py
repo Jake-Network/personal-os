@@ -109,7 +109,9 @@ def test_legacy_adoption_requires_backup_before_stamp(monkeypatch, postgres_url)
     with pytest.raises(RuntimeError, match='pg_dump'):
         adopt_legacy(engine, apply=True)
     with engine.connect() as connection:
-        assert connection.exec_driver_sql("SELECT to_regclass('alembic_version')").scalar_one() is None
+        # Qualified: an unqualified name would also find a public.alembic_version left by other migrations.
+            assert connection.exec_driver_sql(
+                "SELECT to_regclass(quote_ident(current_schema()) || '.alembic_version')").scalar_one() is None
     engine.dispose()
 
 

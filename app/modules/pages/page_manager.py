@@ -10,17 +10,22 @@ import hashlib
 import json
 from datetime import date, timedelta
 
-from sqlalchemy import cast, delete, func, select
+from uuid import uuid4
+
+from sqlalchemy import case, cast, delete, func, or_, select
 from sqlalchemy import update as sql_update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.modules.database.model import (
-    CareerRecord, DecisionJournalEntry, Goal, JobApplication, Page, PageAttachment, PageRevision, PageWriteReceipt,
+    CareerRecord, DecisionJournalEntry, Goal, JobApplication, Page, PageAttachment, PageBlock, PageLink, PageRevision,
+    PageWriteReceipt,
 )
 from app.modules.database.model.base import utcnow
 from app.modules.finance.clock import local_today
+from app.modules.pages import content as page_content
+from app.modules.pages.markdown import page_markdown
 
 MAX_CONTENT_BYTES = 2 * 1024 * 1024
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
@@ -28,6 +33,10 @@ REVISION_MERGE_WINDOW = timedelta(minutes=10)
 MAX_TAG_LENGTH = 40
 LINKS = {"goal_id": (Goal, None), "project_id": (CareerRecord, "project"),
          "application_id": (JobApplication, None), "decision_id": (DecisionJournalEntry, None)}
+# Fixed-property links by the linked record's table, for "pages about this record".
+PROPERTY_TABLES = {"goals": "goal_id", "career_records": "project_id", "job_applications": "application_id",
+                   "decision_journal": "decision_id"}
+SNIPPET_BEFORE, SNIPPET_AFTER = 40, 100
 EMPTY_DOC = {"type": "doc", "content": []}
 # Structural changes (create, move, trash, restore, purge) are serialised by one transaction lock:
 # concurrent moves cannot form a cycle, deadlock on sibling rows, or race a trash/purge.
@@ -74,13 +83,34 @@ def _escape_like(term: str) -> str:
     return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+def snippet(text: str, term: str) -> str:
+    """The part of a block around the first match, with ellipses where it was cut."""
+    at = text.lower().find(term.lower())
+    if at < 0:
+        return text[:SNIPPET_BEFORE + SNIPPET_AFTER] + ("…" if len(text) > SNIPPET_BEFORE + SNIPPET_AFTER else "")
+    start, end = max(0, at - SNIPPET_BEFORE), min(len(text), at + len(term) + SNIPPET_AFTER)
+    return ("…" if start else "") + text[start:end].replace("\n", " ") + ("…" if end < len(text) else "")
+
+
 def search(session: Session, *, q: str | None = None, kind: str | None = None, status: str | None = None,
            tag: str | None = None, date_from: date | None = None, date_to: date | None = None,
-           limit: int = 50) -> list[Page]:
-    """Title search and property filters over pages outside the trash. Dates are [from, to)."""
+           favorite: bool | None = None, limit: int = 50) -> list[tuple[Page, str | None, str | None]]:
+    """Title and body search with property filters over pages outside the trash. Dates are [from, to).
+
+    Returns (page, snippet, block_id): the snippet is the first body block that matched, if the title did not.
+    Title matches rank first, then the most recently edited.
+    """
     query = select(Page).where(Page.trashed_at.is_(None))
-    if q and q.strip():
-        query = query.where(Page.title.ilike(f"%{_escape_like(q.strip())}%", escape="\\"))
+    term = (q or "").strip()
+    order = [Page.updated_at.desc(), Page.id.desc()]
+    if term:
+        pattern = f"%{_escape_like(term)}%"
+        title_match = Page.title.ilike(pattern, escape="\\")
+        in_body = select(PageBlock.page_id).where(PageBlock.text.ilike(pattern, escape="\\"))
+        query = query.where(or_(title_match, Page.id.in_(in_body)))
+        order = [case((title_match, 0), else_=1), *order]
+    if favorite is not None:
+        query = query.where(Page.favorited_at.is_not(None) if favorite else Page.favorited_at.is_(None))
     if kind:
         query = query.where(Page.kind == kind)
     if status:
@@ -91,7 +121,62 @@ def search(session: Session, *, q: str | None = None, kind: str | None = None, s
         query = query.where(Page.record_date >= date_from)
     if date_to:
         query = query.where(Page.record_date < date_to)
-    return list(session.scalars(query.order_by(Page.updated_at.desc(), Page.id.desc()).limit(limit)))
+    pages = list(session.scalars(query.order_by(*order).limit(limit)))
+    if not term:
+        return [(page, None, None) for page in pages]
+    hits: dict[int, tuple[str, str | None]] = {}
+    rows = session.execute(select(PageBlock.page_id, PageBlock.text, PageBlock.block_id).where(
+        PageBlock.page_id.in_([p.id for p in pages]),
+        PageBlock.text.ilike(f"%{_escape_like(term)}%", escape="\\")).order_by(PageBlock.page_id, PageBlock.position))
+    for page_id, text, block_id in rows:
+        hits.setdefault(page_id, (snippet(text, term), block_id))
+    return [(page, *hits.get(page.id, (None, None))) for page in pages]
+
+
+def _mention_context(content: dict, table: str, record_id: int) -> str | None:
+    """Text of the first block that mentions the record."""
+    found: list[str] = []
+
+    def walk(node):
+        if found or not isinstance(node, dict):
+            return
+        if node.get("type") in page_content.TEXTBLOCKS:
+            for child in node.get("content") or [] if isinstance(node.get("content"), list) else []:
+                # Bodies from before validation are read as they were stored: anything may sit here.
+                if not isinstance(child, dict):
+                    continue
+                attrs = child.get("attrs") if isinstance(child.get("attrs"), dict) else {}
+                if child.get("type") == "recordMention" and attrs.get("table") == table and attrs.get("id") == record_id:
+                    found.append(page_content.inline_text(node).strip()[:SNIPPET_BEFORE + SNIPPET_AFTER * 2])
+                    return
+            return
+        for child in node.get("content") or [] if isinstance(node.get("content"), list) else []:
+            walk(child)
+
+    walk(content)
+    return found[0] if found else None
+
+
+def backlinks(session: Session, page_id: int) -> list[tuple[Page, str | None]]:
+    """Live pages whose body mentions this page, with the mentioning block's text."""
+    get(session, page_id)
+    return references(session, "pages", page_id, properties=False)
+
+
+def references(session: Session, table: str, record_id: int, *, properties: bool = True) -> list[tuple[Page, str | None]]:
+    """Live pages that mention a record in their body or link it through a fixed property."""
+    if not page_content.TABLE_NAME.match(table):
+        raise PageInvalid("invalid_table")
+    mentioned = select(PageLink.page_id).where(PageLink.target_table == table, PageLink.target_id == record_id)
+    condition = Page.id.in_(mentioned)
+    field = PROPERTY_TABLES.get(table) if properties else None
+    if field:
+        condition = or_(condition, getattr(Page, field) == record_id)
+    query = select(Page).where(Page.trashed_at.is_(None), condition)
+    if table == "pages":
+        query = query.where(Page.id != record_id)
+    pages = session.scalars(query.order_by(Page.updated_at.desc(), Page.id.desc()).limit(200))
+    return [(page, _mention_context(page.content, table, record_id)) for page in pages]
 
 
 def trash_roots(session: Session) -> list[Page]:
@@ -125,12 +210,45 @@ def _tags(values: list[str]) -> list[str]:
     return out
 
 
-def _check_content(content) -> dict:
+def _check_content(session: Session, content, page_id: int | None) -> dict:
+    """The normalised body. Images may only refer to attachments of this page."""
     if not isinstance(content, dict):
         raise PageInvalid("content_must_be_object")
     if len(json.dumps(content, ensure_ascii=False, separators=(",", ":")).encode()) > MAX_CONTENT_BYTES:
         raise PageInvalid("content_too_large")
-    return content
+    try:
+        checked = page_content.check(content)
+    except page_content.ContentInvalid as exc:
+        raise PageInvalid(str(exc)) from exc
+    if checked.attachment_ids:
+        owned = set() if page_id is None else set(session.scalars(select(PageAttachment.id).where(
+            PageAttachment.page_id == page_id, PageAttachment.id.in_(checked.attachment_ids))))
+        if checked.attachment_ids - owned:
+            raise PageInvalid("attachment_not_found")
+    return checked.doc
+
+
+def _restorable(session: Session, content, page_id: int) -> dict:
+    """A revision's body as a body the next save accepts: one saved before validation is repaired, and an image
+    whose attachment was deleted since becomes a placeholder, so restoring never leaves the page unsaveable."""
+    owned = set(session.scalars(select(PageAttachment.id).where(PageAttachment.page_id == page_id)))
+    try:
+        doc = page_content.salvage(content, owned).doc
+    except page_content.ContentInvalid as exc:
+        raise PageInvalid(str(exc)) from exc
+    if len(json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode()) > MAX_CONTENT_BYTES:
+        raise PageInvalid("content_too_large")
+    return doc
+
+
+def _reindex(session: Session, page: Page) -> None:
+    """Rebuild the derived search blocks and mention links from the current body."""
+    session.execute(delete(PageBlock).where(PageBlock.page_id == page.id))
+    session.execute(delete(PageLink).where(PageLink.page_id == page.id))
+    for position, block in enumerate(page_content.blocks(page.content)):
+        session.add(PageBlock(page_id=page.id, position=position, **block))
+    for table, record_id in sorted(page_content.links(page.content)):
+        session.add(PageLink(page_id=page.id, target_table=table, target_id=record_id))
 
 
 def _apply(session: Session, page: Page, values: dict) -> None:
@@ -146,7 +264,7 @@ def _apply_fields(session: Session, page: Page, values: dict) -> None:
     if "content" in values:
         if values["content"] is None:
             raise PageInvalid("content_must_be_object")
-        _check_content(values["content"])
+        values["content"] = _check_content(session, values["content"], page.id)
     if "kind" in values and values["kind"] is None:
         raise PageInvalid("kind_required")
     if "title" in values:
@@ -288,6 +406,7 @@ def create(session: Session, body) -> Page:
             return replay
         raise _journal_race(session, values.get("record_date")) or PageConflict("concurrent_write")
     _add_revision(session, page, "create")
+    _reindex(session, page)
     return _commit(session, page, body.request_id, "create", digest, page.record_date)
 
 
@@ -310,6 +429,8 @@ def update(session: Session, page_id: int, body) -> Page:
     page.updated_at = now()
     if (page.title, page.content) != before:
         _revise(session, page)
+    if page.content != before[1]:
+        _reindex(session, page)
     return _commit(session, page, body.request_id, "update", digest, page.record_date)
 
 
@@ -334,10 +455,11 @@ def restore_revision(session: Session, page_id: int, revision_id: int, body) -> 
     _check_live(page)
     _check_version(page, body.expected_version)
     source = revision(session, page_id, revision_id)
-    page.title, page.content = source.title, source.content
+    page.title, page.content = source.title, _restorable(session, source.content, page.id)
     page.version += 1
     page.updated_at = now()
     _add_revision(session, page, "restore")
+    _reindex(session, page)
     return _commit(session, page, body.request_id, "restore_revision", digest)
 
 
@@ -456,6 +578,65 @@ def open_journal(session: Session, record_date: date | None) -> tuple[Page, bool
             raise PageConflict("journal_exists", page_id=existing.id, trashed=True) from None
         return existing, False
     return page, True
+
+
+def set_favorite(session: Session, page_id: int, favorite: bool) -> Page:
+    """Pin or unpin a page in the sidebar. Not a content change: the version and edit time stay."""
+    page = get(session, page_id, lock=True)
+    _check_live(page)
+    if favorite and page.favorited_at is None:
+        page.favorited_at = now()
+    elif not favorite:
+        page.favorited_at = None
+    session.commit()
+    return page
+
+
+def duplicate(session: Session, page_id: int, body) -> Page:
+    """A copy placed right after the original: same properties and body, new block IDs, copied images.
+
+    Sub-pages are not copied. A journal copy becomes a note (one journal per date).
+    """
+    digest = _hash("duplicate", page_id, _body(body))
+    replay = _replay(session, body.request_id, digest)
+    if replay is not None:
+        return replay
+    _lock_tree(session)
+    replay = _replay(session, body.request_id, digest)
+    if replay is not None:
+        return replay
+    source = get(session, page_id)
+    _check_live(source)
+    session.execute(sql_update(Page).where(
+        Page.trashed_at.is_(None), Page.position > source.position,
+        Page.parent_id.is_(None) if source.parent_id is None else Page.parent_id == source.parent_id,
+    ).values(position=Page.position + 1))
+    title = f"{source.title or '제목 없음'} (사본)"[:200]
+    copy = Page(parent_id=source.parent_id, position=source.position + 1, title=title, icon=source.icon,
+                kind="note" if source.kind == "journal" else source.kind, record_date=source.record_date,
+                status=source.status, tags=list(source.tags or []), goal_id=source.goal_id,
+                project_id=source.project_id, application_id=source.application_id, decision_id=source.decision_id,
+                content=dict(EMPTY_DOC), version=1)
+    session.add(copy)
+    session.flush()
+    mapping = {}
+    for row in session.scalars(select(PageAttachment).where(PageAttachment.page_id == source.id)):
+        clone = PageAttachment(page_id=copy.id, filename=row.filename, content_type=row.content_type, size=row.size,
+                               sha256=row.sha256, content=row.content)
+        session.add(clone)
+        session.flush()
+        mapping[row.id] = clone.id
+    copy.content = page_content.remap(source.content, mapping, lambda: str(uuid4()))
+    _add_revision(session, copy, "create")
+    _reindex(session, copy)
+    return _commit(session, copy, body.request_id, "duplicate", digest)
+
+
+def export(session: Session, page_id: int) -> tuple[str, str]:
+    """(file name, markdown) for downloading a page."""
+    page = get(session, page_id)
+    name = (page.title or "제목 없음").replace("/", "_").replace("\\", "_").strip()[:120] or "page"
+    return f"{name}.md", page_markdown(page.title, page.content)
 
 
 # ---- attachments ---------------------------------------------------------------------------------

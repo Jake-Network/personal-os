@@ -8,8 +8,9 @@ from sqlalchemy.orm import Session
 from app.modules.database import get_session
 from app.modules.pages import page_manager as manager
 from app.schema.page_schema import (
-    JournalItem, JournalOpen, PageAttachmentItem, PageCreate, PageDetail, PageKind, PageMove, PagePatch,
-    PageRevisionDetail, PageRevisionSummary, PageStatus, PageSummary, RevisionRestore,
+    JournalItem, JournalOpen, PageAttachmentItem, PageCreate, PageDetail, PageDuplicate, PageFavorite, PageKind,
+    PageMove, PagePatch, PageReference, PageRevisionDetail, PageRevisionSummary, PageSearchItem, PageStatus,
+    PageSummary, RevisionRestore,
 )
 
 router = APIRouter(prefix="/api/pages", tags=["pages"])
@@ -26,13 +27,27 @@ def _call(fn, *args, **kwargs):
         raise HTTPException(422, str(exc)) from exc
 
 
-@router.get("", response_model=list[PageSummary])
+def _references(rows) -> list[PageReference]:
+    return [PageReference(page=PageSummary.model_validate(page, from_attributes=True), context=context)
+            for page, context in rows]
+
+
+@router.get("", response_model=list[PageSearchItem])
 def list_pages(q: str | None = Query(None, max_length=200), kind: PageKind | None = None,
                status: PageStatus | None = None, tag: str | None = Query(None, max_length=40),
-               date_from: date | None = None, date_to: date | None = None,
+               date_from: date | None = None, date_to: date | None = None, favorite: bool | None = None,
                limit: int = Query(50, ge=1, le=200), session: Session = Depends(get_session)):
-    return manager.search(session, q=q, kind=kind, status=status, tag=tag, date_from=date_from,
-                          date_to=date_to, limit=limit)
+    rows = manager.search(session, q=q, kind=kind, status=status, tag=tag, date_from=date_from,
+                          date_to=date_to, favorite=favorite, limit=limit)
+    return [PageSearchItem(**PageSummary.model_validate(page, from_attributes=True).model_dump(),
+                           snippet=snippet, block_id=block_id) for page, snippet, block_id in rows]
+
+
+@router.get("/references", response_model=list[PageReference])
+def list_record_references(table: str = Query(..., min_length=1, max_length=40), id: int = Query(..., ge=0),
+                           session: Session = Depends(get_session)):
+    """Pages that mention a record (goal, project, application, decision, page...) or link it by property."""
+    return _references(_call(manager.references, session, table, id))
 
 
 @router.get("/tree", response_model=list[PageSummary])
@@ -82,6 +97,32 @@ def get_page(page_id: int, session: Session = Depends(get_session)):
 @router.patch("/{page_id}", response_model=PageDetail)
 def update_page(page_id: int, body: PagePatch, session: Session = Depends(get_session)):
     return _call(manager.update, session, page_id, body)
+
+
+@router.get("/{page_id}/backlinks", response_model=list[PageReference])
+def list_page_backlinks(page_id: int, session: Session = Depends(get_session)):
+    return _references(_call(manager.backlinks, session, page_id))
+
+
+@router.post("/{page_id}/favorite", response_model=PageDetail)
+def set_page_favorite(page_id: int, body: PageFavorite, session: Session = Depends(get_session)):
+    return _call(manager.set_favorite, session, page_id, body.favorite)
+
+
+@router.post("/{page_id}/duplicate", response_model=PageDetail, status_code=201)
+def duplicate_page(page_id: int, body: PageDuplicate, session: Session = Depends(get_session)):
+    return _call(manager.duplicate, session, page_id, body)
+
+
+@router.get("/{page_id}/export")
+def export_page(page_id: int, session: Session = Depends(get_session)):
+    """The page as markdown, written by the server's serializer (never by the browser)."""
+    filename, text = _call(manager.export, session, page_id)
+    return Response(text, media_type="text/markdown; charset=utf-8", headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, no-store",
+    })
 
 
 @router.post("/{page_id}/move", response_model=PageDetail)

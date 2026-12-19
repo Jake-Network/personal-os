@@ -15,7 +15,7 @@ export async function signIn(page: Page) {
 }
 
 /** A JSON API call as the signed-in owner (session cookie + CSRF header), for seeding synthetic data. */
-export async function api<T = unknown>(page: Page, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, data?: unknown): Promise<T> {
+export async function api<T = unknown>(page: Page, method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, data?: unknown): Promise<T> {
   const status = await (await page.request.get('/api/security/status')).json();
   const response = await page.request.fetch(url, {
     method,

@@ -28,7 +28,7 @@ Personal OS는 한 사람의 자산 포트폴리오, 재무 상태와 구조, �
 | 개인 상담 | `app/modules/advisor/`, `app/modules/context/`: 질문별 데이터 선택, 공유 필터, 근거 스냅샷, 스트리밍 답변, 제안·기억·결정 기록. |
 | 플레이북·학습·브리핑 | `app/modules/playbooks/`, `app/modules/agent/`: 승인된 상담 절차(DB revision), 상담 후 학습 회고(`advisor_reflection` 잡), 결정적 신호와 예약 브리핑, 로컬 알림, 상담 방식. |
 | 문서 상담 | `app/modules/documents/`: PDF·Markdown·TXT의 버전 관리, 비동기 인덱싱, 검색, 인용과 출처 추적. |
-| 페이지·일기 | `app/modules/pages/page_manager.py`, `app/router/page_router.py`: 페이지 트리, 고정 속성, 날짜당 1개 일기, 휴지통, `expected_version`·요청 영수증(`page_write_receipts`) 저장, 개정과 복원, 제목 검색, 이미지 첨부. 본문은 불투명한 JSON이다. 1단계에서는 어떤 상담·잡·색인 경로도 페이지를 읽지 않는다. 연결할 때는 `pages.sharing_enabled`(기본 비공유)·`source_allowed` 페이지 분기·요청별 노트 검색을 함께 넣고 `tests/test_pages_privacy.py`의 구조 가드를 경로별 최종 payload 테스트로 바꾼다. |
+| 페이지·일기 | `app/modules/pages/page_manager.py`, `app/router/page_router.py`: 페이지 트리, 고정 속성, 날짜당 1개 일기, 휴지통, `expected_version`·요청 영수증(`page_write_receipts`) 저장, 개정과 복원, 즐겨찾기·복제·내보내기, 이미지 첨부. `content.py`가 본문 JSON(D2)을 허용 목록으로 검증·정규화하고 파생 `page_blocks`(본문 검색)·`page_links`(백링크)를 만든다. 파생 행은 저장마다 다시 만들며 원본으로 쓰지 않는다. `markdown.py`가 서버의 유일한 본문 → 마크다운 직렬화기이며 표기는 프런트 `features/pages/editor/markdown.ts`와 맞춘다(`mode="model"`은 멘션 라벨만 남긴다). 1단계에서는 어떤 상담·잡·색인 경로도 페이지를 읽지 않는다. 연결할 때는 `pages.sharing_enabled`(기본 비공유)·`source_allowed` 페이지 분기·요청별 노트 검색을 함께 넣고 `tests/test_pages_privacy.py`의 구조 가드를 경로별 최종 payload 테스트로 바꾼다. |
 | 모델·연결 | `app/modules/llm/`, `app/modules/auth/`: 모델 제공자 인터페이스, ChatGPT 연결, 선택 시에만 쓰는 로컬 OpenAI 호환 제공자(`LocalOpenAICompatibleProvider`, DenseCore), 사용자가 누를 때만 보내는 연결 테스트(`connection_test.py`), 별도 Google OAuth. |
 
 현재는 로컬 단일 사용자 제품이다. 모델 제공자 인터페이스의 존재를 실제 연동 완료로 간주하지 않는다. 특히 `CodexAppServerProvider`는 스텁이다. 외부 캘린더 동기화와 증권 거래를 지원한다고 가정하지 않는다. `app/modules/jobs/`의 주기 회고와 시세 갱신, `app/modules/agent/`의 자동 학습 회고와 AI 브리핑은 사용자가 명시적으로 활성화한 작업만 실행한다. 모델을 호출하는 잡(`review_jobs_handler.LLM_KINDS`)은 비동기 에이전트 워커만 가져가며 상담 실행과 같은 전역 1개 실행 게이트(`take_runtime_gate`)를 쓴다. 실행 권한은 요청·활성화 시점에 고정하고 바뀌면 취소·일시정지하며, 호출 완료가 불명확한 중단은 자동 재호출하지 않는다. 새로운 외부 연동이나 자동 실행은 권한·실패·취소 동작까지 별도 설계한다.
@@ -100,7 +100,7 @@ Personal OS는 한 사람의 자산 포트폴리오, 재무 상태와 구조, �
 
 변경한 동작을 입증하는 가장 작은 의미 있는 검증부터 실행한다. 작업 중에는 아래 표의 관련 테스트 파일만 `pytest tests/test_x.py`로 실행한다. 보안·숫자·마이그레이션·동시성 변경에는 관련 회귀 검증을 포함하고, 전체 스위트는 커밋 직전이나 fixture·DB·공용 런타임처럼 영향이 넓은 변경에만 실행한다. 문서만 변경했으면 경로·명령·코드와의 일치 및 diff를 확인한다.
 
-의존성 변경은 잠금 파일을 재생성한 뒤 CI의 `pip-audit`·`yarn audit` 검사도 실행한다. Python은 `.python-version`, Node는 `frontend/.node-version`과 Dockerfile의 패치 버전을 함께 유지한다. 패키지 감사 통과를 컨테이너 OS 전체 검사나 운영 이미지 교체 완료로 보고하지 않는다.
+의존성 변경은 잠금 파일을 재생성한 뒤 CI의 `pip-audit`·`yarn audit` 검사도 실행한다. CI의 `pip-audit`는 고친 버전이 아직 없는 orjson 권고 4건(`PYSEC-2026-4403`~`4406`, langgraph·langsmith의 필수 의존성)만 ID로 제외한다. 고친 orjson이 나오면 제외를 지운다. Python은 `.python-version`, Node는 `frontend/.node-version`과 Dockerfile의 패치 버전을 함께 유지한다. 패키지 감사 통과를 컨테이너 OS 전체 검사나 운영 이미지 교체 완료로 보고하지 않는다.
 
 ```bash
 # 백엔드: 폐기용 PostgreSQL 컨테이너에서만 실행한다(운영 DB 컨테이너와 별개)
@@ -132,7 +132,7 @@ corepack yarn e2e
 | 재무·Sheets·이력 | `tests/test_financial_calculator.py`, `test_runway_api.py`, `test_portfolio.py`, `test_holdings_sheets.py`, `test_holdings_history.py`, `test_value_history.py`, `test_cashflow_import.py`, `test_recurring_cashflow.py`, `test_balance_check_in.py` |
 | 상담에 전달되는 데이터 | `tests/test_advisor_product_context.py`, `test_context_routing.py`, `test_context_budget.py`, `test_calendar_context.py`, `test_advisor_golden.py`(합성 golden set, 실제 모델 평가는 `scripts/evaluate_advisor.py`) |
 | 공유·문서 근거 | `tests/test_privacy_history.py`, `test_advisor_documents.py`, `test_document_evidence.py`, `test_documents.py` |
-| 페이지·일기 | `tests/test_pages.py`, `test_pages_privacy.py`, `test_pages_migration.py` |
+| 페이지·일기 | `tests/test_pages.py`, `test_pages_content.py`, `test_pages_privacy.py`, `test_pages_migration.py` |
 | 승인·연결·신뢰 경계 | `tests/test_app_security.py`, `tests/test_proposal_race.py`, `test_oauth.py`, `test_google_oauth.py`, `test_llm_failures.py`, `test_local_trust.py`, `test_data_command_undo.py`, `test_connection_test.py`, `test_local_llm_provider.py` |
 | 플레이북·학습·브리핑 | `tests/test_playbooks.py`, `test_agent_loop.py`, `test_agent_followups.py`, `test_agent_migration.py` |
 | DB 변경 | `tests/test_migration_manager.py`, `test_legacy_database.py`, 도메인 migration 테스트 및 `.github/workflows/ci.yml`의 PostgreSQL 검증 |

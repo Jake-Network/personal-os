@@ -387,10 +387,11 @@ def schedule(database, **options):
         return row.id
 
 
-def due_decision(database):
+def due_decision(database, now=None):
+    # Due relative to the tick under test: a fixed "now" in the past must still see it as due.
     with database.session() as session:
         session.add(DecisionJournalEntry(title="합성 결정", choice="A", rationale="r",
-                                         review_on=datetime.now(UTC) - timedelta(days=1)))
+                                         review_on=(now or datetime.now(UTC)) - timedelta(days=1)))
         session.commit()
 
 
@@ -502,9 +503,9 @@ def test_due_tick_runs_only_the_latest_missed_occurrence(env, monkeypatch):
     client, database, provider = env
     from dataclasses import replace
     monkeypatch.setattr(briefing, "settings", replace(briefing.settings, timezone="Asia/Seoul"))
-    due_decision(database)
-    schedule_id = schedule(database)
     now = datetime(2026, 10, 24, 0, 30, tzinfo=UTC)  # 09:30 in Seoul
+    due_decision(database, now)
+    schedule_id = schedule(database)
     with database.session() as session:
         session.execute(update(JobSchedule).where(JobSchedule.id == schedule_id).values(
             next_run_at=now - timedelta(days=3)))

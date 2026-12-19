@@ -39,7 +39,10 @@ jobs:
       - name: Audit locked Python dependencies
         run: |
           uv export --frozen --no-emit-project --format requirements-txt --output-file "$RUNNER_TEMP/personal-os-requirements.txt"
-          uvx pip-audit==2.10.1 --requirement "$RUNNER_TEMP/personal-os-requirements.txt" --no-deps --disable-pip
+          # orjson (required by langgraph/langsmith) has no fixed release yet: 3.13.0 is the latest and every version is
+          # affected. Only these advisory IDs are ignored; remove the flags once a fixed orjson is published.
+          uvx pip-audit==2.10.1 --requirement "$RUNNER_TEMP/personal-os-requirements.txt" --no-deps --disable-pip \
+            --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
       - name: Migrations on PostgreSQL (upgrade, model check, downgrade, re-upgrade)
         env:
           DATABASE_URL: postgresql+psycopg://personal_os:personal_os@localhost:5432/personal_os_test

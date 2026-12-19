@@ -15,14 +15,15 @@ from app.enums.context_category import ALL_CATEGORIES
 from app.modules.advisor.advisor_manager import advisor_manager
 from app.modules.advisor.types import AskOptions
 from app.modules.context import record_privacy
-from app.modules.database.model import Page, PageAttachment, PageRevision, PageWriteReceipt
+from app.modules.database.model import Page, PageAttachment, PageBlock, PageLink, PageRevision, PageWriteReceipt
 from app.modules.pages import page_manager
 from app.modules.personal_data.personal_data_manager import RESOURCES
 from app.schema.page_schema import PageCreate, PagePatch
 
 MARKERS = ("PGMARK-TITLE-7Q2", "PGMARK-BODY-9X4", "PGMARK-TAG-3K8", "PGMARK-JOURNAL-5Z1", "PGMARK-OLD-2W6")
-PAGE_TABLES = {"pages", "page_revisions", "page_attachments", "page_write_receipts"}
-PAGE_NAMES = {"Page", "PageRevision", "PageAttachment", "PageWriteReceipt", "page", "pages", "page_manager"}
+PAGE_TABLES = {"pages", "page_revisions", "page_attachments", "page_write_receipts", "page_blocks", "page_links"}
+PAGE_CLASSES = {"Page", "PageRevision", "PageAttachment", "PageWriteReceipt", "PageBlock", "PageLink"}
+PAGE_NAMES = PAGE_CLASSES | {"page", "pages", "page_manager"}
 ROOT = Path(__file__).resolve().parents[1]
 # Every module that can assemble, route or send model input, or run model-calling jobs.
 MODEL_FACING = ("advisor", "context", "agent", "playbooks", "jobs", "reviews", "dashboard", "llm", "documents",
@@ -135,16 +136,18 @@ def test_page_links_neither_block_nor_reveal_advisor_deletes(session):
 
 
 ALLOWED = {"app/modules/pages/page_manager.py", "app/modules/pages/__init__.py", "app/router/page_router.py",
+           "app/modules/pages/content.py", "app/modules/pages/markdown.py",
            "app/schema/page_schema.py", "app/modules/database/model/page.py",
            "app/modules/database/model/__init__.py", "app/main.py"}
-SQL_TABLE = re.compile(r"\b(?:FROM|JOIN|INTO|UPDATE|TABLE)\s+\"?(?:pages|page_revisions|page_attachments|page_write_receipts)\b",
+SQL_TABLE = re.compile(r"\b(?:FROM|JOIN|INTO|UPDATE|TABLE)\s+\"?(?:pages|page_revisions|page_attachments|page_write_receipts"
+                       r"|page_blocks|page_links)\b",
                        re.IGNORECASE)
 
 
 def test_only_the_pages_feature_touches_page_code():
     """Allowlist over all of app/: imports, attribute or name uses of page models, and raw SQL on page tables."""
     offenders = []
-    page_classes = {"Page", "PageRevision", "PageAttachment", "PageWriteReceipt"}
+    page_classes = PAGE_CLASSES
     for path in sorted((ROOT / "app").rglob("*.py")):
         relative = str(path.relative_to(ROOT))
         if relative in ALLOWED:
@@ -190,4 +193,4 @@ def test_no_model_facing_module_imports_pages():
     assert offenders == []
     # The ORM classes are what a reader would need; keep the guard honest about their names.
     assert {Page.__tablename__, PageRevision.__tablename__, PageAttachment.__tablename__,
-            PageWriteReceipt.__tablename__} == PAGE_TABLES
+            PageWriteReceipt.__tablename__, PageBlock.__tablename__, PageLink.__tablename__} == PAGE_TABLES
