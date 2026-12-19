@@ -112,12 +112,102 @@ class Checked:
     links: set[tuple[str, int]]
 
 
+# Limits are not repaired: a body over them stays rejected in either mode.
+FATAL = {"content_too_many_nodes", "content_too_large"}
+MISSING_IMAGE = "[이미지 없음]"
+
+
+def _paragraph(text: str = "") -> dict:
+    lines = text.split("\n")
+    content: list[dict] = []
+    for index, line in enumerate(lines):
+        if index:
+            content.append({"type": "hardBreak"})
+        if line:
+            content.append({"type": "text", "text": line})
+    return {"type": "paragraph", "content": content} if content else {"type": "paragraph"}
+
+
+def _plain(raw, depth: int = 0) -> str:
+    """Every string a stored node shows, one line per text block (used to keep the words of a node that is dropped)."""
+    if depth > MAX_DEPTH * 4 or not isinstance(raw, dict):
+        return ""
+    if raw.get("type") == "text":
+        return raw["text"] if isinstance(raw.get("text"), str) else ""
+    if raw.get("type") == "recordMention":
+        label = _attrs(raw).get("label")
+        return label if isinstance(label, str) else ""
+    if raw.get("type") == "hardBreak":
+        return "\n"
+    parts = [_plain(child, depth + 1) for child in _children(raw)]
+    joiner = "" if raw.get("type") in TEXTBLOCKS else "\n"
+    return joiner.join(p for p in parts if p).strip("\n") if joiner else "".join(parts)
+
+
 class _Walker:
-    def __init__(self):
+    def __init__(self, *, lenient: bool = False, owned: set[int] | None = None):
         self.count = 0
         self.text = 0
         self.attachments: set[int] = set()
         self.links: set[tuple[str, int]] = set()
+        # Lenient: repair what an old body holds instead of rejecting it (restoring a revision saved before
+        # validation, or one whose image was deleted since). `owned` is the page's attachments in that mode.
+        self.lenient = lenient
+        self.owned = owned if owned is not None else set()
+
+    def children(self, raw_children, parent: str, depth: int) -> list[dict]:
+        if raw_children is not None and not isinstance(raw_children, list):
+            if not self.lenient:
+                raise ContentInvalid("content_invalid_children")
+            raw_children = []
+        kept = []
+        for child in raw_children or []:
+            try:
+                out = self.node(child, parent, depth)
+            except ContentInvalid as exc:
+                if not self.lenient or str(exc) in FATAL:
+                    raise
+                out = self.fallback(child, parent)
+            if out is not None:
+                kept.append(out)
+        return kept
+
+    def fallback(self, raw, parent: str) -> dict | None:
+        """The words of a node that cannot stay, as plain text where the parent takes it; otherwise nothing."""
+        text = _plain(raw).strip()
+        allowed = CHILDREN[parent]
+        if not text:
+            return None
+        if allowed == "block" or (isinstance(allowed, set) and "paragraph" in allowed):
+            return _paragraph(text)
+        if allowed == "inline" or (isinstance(allowed, set) and "text" in allowed):
+            return {"type": "text", "text": text.replace("\n", " ")}
+        if parent in ("bulletList", "orderedList"):
+            return {"type": "listItem", "content": [_paragraph(text)]}
+        if parent == "taskList":
+            return {"type": "taskItem", "attrs": {"checked": False}, "content": [_paragraph(text)]}
+        return None
+
+    @staticmethod
+    def repair(node_type: str, kept: list) -> list:
+        """Lenient mode: give a container the children its schema needs, where an empty paragraph will do."""
+        if node_type in ("listItem", "taskItem") and (not kept or kept[0]["type"] != "paragraph"):
+            return [_paragraph(), *kept]
+        if node_type in ("blockquote", "callout", "detailsContent") and not kept:
+            return [_paragraph()]
+        if node_type in ("tableHeader", "tableCell") and len(kept) != 1:
+            merged: list[dict] = []
+            for paragraph in kept:
+                if merged:
+                    merged.append({"type": "hardBreak"})
+                merged += paragraph.get("content", [])
+            return [{"type": "paragraph", "content": merged} if merged else _paragraph()]
+        if node_type == "details" and [c["type"] for c in kept] != ["detailsSummary", "detailsContent"]:
+            summary = next((c for c in kept if c["type"] == "detailsSummary"), {"type": "detailsSummary"})
+            body = next((c for c in kept if c["type"] == "detailsContent"), {"type": "detailsContent",
+                                                                             "content": [_paragraph()]})
+            return [summary, body]
+        return kept
 
     def node(self, raw, parent: str, depth: int) -> dict | None:
         if depth > MAX_DEPTH:
@@ -152,6 +242,10 @@ class _Walker:
                     "attrs": {"table": table, "id": record_id, "label": _str(attrs.get("label"), 200) or ""}}
         if node_type == "image":
             attachment_id = _int(attrs.get("attachmentId"), 1, 2**31 - 1, None)
+            if self.lenient and attachment_id not in self.owned:
+                # The image is gone: a saveable placeholder keeps its place and description.
+                alt = _str(attrs.get("alt"), 500)
+                return _paragraph(f"{MISSING_IMAGE} {alt}" if alt else MISSING_IMAGE)
             if attachment_id is None:
                 raise ContentInvalid("content_image_requires_attachment")
             self.attachments.add(attachment_id)
@@ -169,10 +263,9 @@ class _Walker:
             out = {"type": node_type, "attrs": _block_attrs(attrs, node_type)}
             if not out["attrs"]:
                 del out["attrs"]
-        children = raw.get("content")
-        if children is not None and not isinstance(children, list):
-            raise ContentInvalid("content_invalid_children")
-        kept = [c for c in (self.node(child, node_type, depth + 1) for child in children or []) if c is not None]
+        kept = self.children(raw.get("content"), node_type, depth + 1)
+        if self.lenient:
+            kept = self.repair(node_type, kept)
         self.require(node_type, kept)
         if kept:
             out["content"] = kept
@@ -194,6 +287,8 @@ class _Walker:
         seen = set()
         for mark in raw.get("marks") or []:
             if not isinstance(mark, dict) or mark.get("type") not in MARKS:
+                if self.lenient:
+                    continue
                 raise ContentInvalid("content_mark_not_allowed")
             mark_type = mark["type"]
             if mark_type in seen:
@@ -236,25 +331,49 @@ def check(content) -> Checked:
     if not isinstance(content, dict) or content.get("type") != "doc":
         raise ContentInvalid("content_must_be_doc")
     walker = _Walker()
-    children = content.get("content")
-    if children is not None and not isinstance(children, list):
-        raise ContentInvalid("content_invalid_children")
-    kept = [c for c in (walker.node(child, "doc", 1) for child in children or []) if c is not None]
+    kept = walker.children(content.get("content"), "doc", 1)
+    return Checked({"type": "doc", "content": kept}, walker.attachments, walker.links)
+
+
+def salvage(content, owned: set[int]) -> Checked:
+    """A valid body made from a stored one that may predate validation (restoring an old revision).
+
+    Unknown nodes keep their words as plain text, containers get the children they need, unknown marks are dropped,
+    and an image whose attachment is not in `owned` becomes a placeholder line. The result passes `check`.
+    """
+    if not isinstance(content, dict):
+        raise ContentInvalid("content_must_be_doc")
+    walker = _Walker(lenient=True, owned=owned)
+    kept = walker.children(content.get("content"), "doc", 1)
     return Checked({"type": "doc", "content": kept}, walker.attachments, walker.links)
 
 
 # ---- derived data ----------------------------------------------------------------------------------
 
+def _attrs(node: dict) -> dict:
+    attrs = node.get("attrs")
+    return attrs if isinstance(attrs, dict) else {}
+
+
+def _children(node: dict) -> list:
+    children = node.get("content")
+    return children if isinstance(children, list) else []
+
+
 def inline_text(node: dict) -> str:
+    """Text of a text block. Tolerates any JSON: stored bodies from before validation are read with it."""
     parts = []
-    for child in node.get("content") or []:
+    for child in _children(node):
+        if not isinstance(child, dict):
+            continue
         kind = child.get("type")
-        if kind == "text":
-            parts.append(child.get("text") or "")
+        if kind == "text" and isinstance(child.get("text"), str):
+            parts.append(child["text"])
         elif kind == "hardBreak":
             parts.append("\n")
         elif kind == "recordMention":
-            parts.append((child.get("attrs") or {}).get("label") or "")
+            label = _attrs(child).get("label")
+            parts.append(label if isinstance(label, str) else "")
     return "".join(parts)
 
 
@@ -292,7 +411,7 @@ def links(content: dict) -> set[tuple[str, int]]:
         if not isinstance(node, dict):
             return
         if node.get("type") == "recordMention":
-            attrs = node.get("attrs") or {}
+            attrs = _attrs(node)
             table, record_id = attrs.get("table"), attrs.get("id")
             if isinstance(table, str) and TABLE_NAME.match(table) and _int(record_id, 0, 2**31 - 1, None) is not None:
                 found.add((table, record_id))

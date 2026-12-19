@@ -48,6 +48,14 @@ describe('붙여넣기 정책', () => {
     expect(cleaned.content.toJSON()).toEqual([paragraph('앞'), { type: 'image', attrs: { attachmentId: 5, alt: '첨부', title: null } }]);
   });
 
+  it('다른 페이지의 첨부 이미지는 버린다 (저장이 거부되지 않게)', () => {
+    const cleaned = sanitizePastedSlice(
+      slice({ type: 'image', attrs: { attachmentId: 5 } }, { type: 'image', attrs: { attachmentId: 9 } }),
+      id => id === 5,
+    );
+    expect(cleaned.content.toJSON()).toEqual([{ type: 'image', attrs: { attachmentId: 5, alt: null, title: null } }]);
+  });
+
   it('이미지만 담긴 콜아웃은 빈 문단으로 채워 스키마를 지킨다', () => {
     const cleaned = sanitizePastedSlice(
       slice({ type: 'callout', attrs: { kind: 'note' }, content: [{ type: 'image', attrs: { attachmentId: null } }] }),

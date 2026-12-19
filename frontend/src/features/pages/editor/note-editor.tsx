@@ -7,6 +7,7 @@ import { EditorContent, useEditor } from '@tiptap/react';
 
 import { cn } from '@/lib/utils';
 
+import { collectAttachments } from './attachment-image';
 import { buildEditorExtensions } from './editor-extensions';
 import { withBlockIds } from './extensions';
 import { FormattingToolbar } from './formatting-toolbar';
@@ -58,6 +59,7 @@ export function NoteEditor({
   // Built once per editor: the content is read once (the caller remounts per page) and the plugins hold the bridge.
   const [setup] = useState(() => {
     const bridge = new EditorBridge();
+    collectAttachments(initialContent, bridge.ownedAttachments);
     // Blocks get IDs before the document enters the editor, so loading never needs a follow-up (undoable) ID transaction.
     return { bridge, extensions: buildEditorExtensions(bridge), content: withBlockIds(initialContent ?? EMPTY_DOC) };
   });

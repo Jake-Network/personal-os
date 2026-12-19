@@ -239,7 +239,7 @@ Settings → AI Provider requires account-specific user confirmation of training
 
 ## 페이지·일기
 
-`/reflect/notes`(기록·회고 → 노트·일기)는 Notion형 기록 워크스페이스입니다. 왼쪽 트리(드래그로 이동·중첩, 즐겨찾기, 휴지통), 블록 편집기(슬래시 메뉴, 블록 드래그·전환, 서식 도구 막대, `@` 페이지 멘션, 이미지 붙여넣기), 고정 속성, 일기 달력, 모든 페이지 표·보드·목록 보기, 템플릿, 빠른 검색(⌘/Ctrl+K, ⌘/Ctrl+P), 수정 기록 복원, 마크다운 가져오기·내보내기, 백링크를 제공합니다. 편집은 잠시 멈추면 자동 저장되고(⌘/Ctrl+S로 즉시), 다른 탭에서 먼저 저장했으면 덮어쓰지 않고 충돌을 알립니다.
+`/reflect/notes`(기록·회고 → 노트·일기)는 Notion형 기록 워크스페이스입니다. 왼쪽 트리(드래그로 이동·중첩, 즐겨찾기, 휴지통), 블록 편집기(슬래시 메뉴, 블록 드래그·전환, 서식 도구 막대, `@` 페이지 멘션, 이미지 붙여넣기), 고정 속성, 일기 달력, 모든 페이지 표·보드·목록 보기, 템플릿, 빠른 검색(⌘/Ctrl+K, ⌘/Ctrl+P), 수정 기록 복원, 마크다운 가져오기·내보내기, 백링크를 제공합니다. 편집은 잠시 멈추면 자동 저장되고(⌘/Ctrl+S로 즉시), 다른 탭에서 먼저 저장했으면 덮어쓰지 않고 충돌을 알립니다. 충돌·저장 실패로 남은 변경은 앱 안에서 다른 페이지로 갔다 돌아와도 그대로 남습니다(메모리에만 두므로 새로고침 전에는 브라우저가 경고합니다). 복제·내보내기는 저장이 끝난 뒤 실행합니다.
 
 `/api/pages`는 트리, 고정 속성(종류·기록 날짜·상태·태그·목표/프로젝트/지원/결정 연결), 휴지통·복원·영구 삭제, 개정 이력과 복원, 제목·본문 검색(스니펫), 백링크(`/{id}/backlinks`)와 레코드 참조(`/references?table=&id=`), 즐겨찾기, 복제, 마크다운 내보내기(`/{id}/export`), 이미지 첨부를 제공합니다.
 
@@ -248,14 +248,14 @@ Settings → AI Provider requires account-specific user confirmation of training
 - 마크다운은 서버의 직렬화기(`app/modules/pages/markdown.py`)가 씁니다. 표기는 편집기와 같습니다(콜아웃 `> [!NOTE]`, 토글 `<details>`, 하이라이트 `==`, 멘션 `[라벨](pos://테이블/ID)`). 가져오기는 편집기의 변환기로 새 페이지를 만들며 이미지는 가져오지 않습니다.
 
 - 저장·이동·개정 복원은 `expected_version`과 `request_id`를 받습니다. 버전이 다르면 `409 {"code": "version_conflict", "current_version": n}`으로 거절하고 덮어쓰지 않습니다. 같은 요청 ID 재시도는 처음 결과를 돌려줍니다. 그 사이 다른 저장으로 페이지가 바뀌었으면 새 상태를 내 결과처럼 돌려주지 않고 `version_conflict`(`page_id` 포함)로 알려 다시 불러오게 합니다. 같은 ID에 다른 내용이면 `request_id_reused`입니다. 트리 구조 변경(생성·이동·휴지통·복원·영구 삭제)은 트랜잭션 잠금 하나로 직렬화합니다.
-- 개정은 제목·본문이 바뀔 때만 남기며 10분 안의 편집은 마지막 개정에 합칩니다. 보존 한도는 두지 않습니다.
+- 개정은 제목·본문이 바뀔 때만 남기며 10분 안의 편집은 마지막 개정에 합칩니다. 보존 한도는 두지 않습니다. 개정 복원은 다음 저장이 받아들이는 본문으로 고쳐서 복원합니다. 검증 이전에 저장된 본문의 모르는 노드는 글자만 문단으로 남기고, 첨부가 지워진 이미지는 `[이미지 없음] 설명` 줄로 바꿉니다.
 - 복제는 원본 바로 뒤에 놓이며 본문(새 블록 ID)·속성·이미지 첨부를 복사합니다. 하위 페이지는 복사하지 않고, 일기를 복제하면 노트가 됩니다. 즐겨찾기는 버전을 올리지 않습니다.
 - 일기는 `PERSONAL_OS_TIMEZONE` 기준 날짜당 1개입니다(`POST /api/pages/journals`, DB 부분 유니크 인덱스). 휴지통에 있는 일기도 그 날짜를 차지하므로 새로 만들지 않고 복원합니다.
 - 영구 삭제(`DELETE /api/pages/{id}`)는 휴지통에 있는 페이지만 가능하며 하위 페이지·개정·첨부를 함께 지웁니다.
 - 페이지의 목표·프로젝트·지원·결정 연결은 그 레코드를 지우면 풀립니다(SET NULL). 상담에서 레코드를 지울 때도 페이지 연결은 "다른 기록에서 참조 중"으로 막지 않습니다. 막으면 비공개 페이지가 있다는 사실이 모델에 드러나기 때문입니다.
 - 페이지는 상담·브리핑·학습 회고·문서 검색 어디에서도 읽지 않으며 모델에 전송되지 않습니다(`tests/test_pages_privacy.py`). 공유·임베딩 색인·상담 검색은 2단계입니다.
 
-Migration `0021_pages` only adds the `pages`, `page_revisions`, `page_attachments` and `page_write_receipts` tables; existing rows are not read or changed. `0022_page_blocks_links` adds `page_blocks`, `page_links` and the nullable `pages.favorited_at`, and backfills the derived rows from stored bodies (bodies that are not valid documents yield nothing); no existing value changes.
+Migration `0021_pages` only adds the `pages`, `page_revisions`, `page_attachments` and `page_write_receipts` tables; existing rows are not read or changed. `0022_page_blocks_links` adds `page_blocks`, `page_links` and the nullable `pages.favorited_at`, and backfills the derived rows from stored bodies (bodies that are not valid documents yield nothing, and malformed nested values are skipped instead of aborting the upgrade); no existing value changes.
 
 ## Layout (router → manager → handler)
 

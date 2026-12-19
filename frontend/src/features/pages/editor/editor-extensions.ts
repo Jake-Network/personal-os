@@ -6,7 +6,7 @@ import { BlockControls } from './block-controls';
 import { BLOCK_ID_TYPES, schemaExtensions } from './extensions';
 import { createImageUpload } from './image-upload';
 import { createMentionMenu } from './mention-menu';
-import { PastePolicy } from './paste-policy';
+import { createPastePolicy } from './paste-policy';
 import { createRecordMentionView } from './record-mention';
 import { createSlashMenu } from './slash-menu';
 import { type EditorBridge } from './types';
@@ -35,7 +35,7 @@ export function buildEditorExtensions(bridge: EditorBridge): Extensions {
     createSlashMenu(bridge),
     createMentionMenu(bridge),
     BlockControls,
-    PastePolicy,
+    createPastePolicy(bridge),
     createImageUpload(bridge),
     Extension.create({
       name: 'linkShortcut',

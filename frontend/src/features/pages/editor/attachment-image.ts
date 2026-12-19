@@ -40,6 +40,14 @@ const escapeAlt = (alt: unknown) =>
 const escapeTitle = (title: unknown) => String(title ?? '').replace(/[\\"]/g, '\\$&');
 
 /** Marks an image the importer dropped; fromMarkdown removes it (and keeps the alt text, when there is any). */
+/** Adds the attachment IDs of every image in a stored document to `into`. */
+export function collectAttachments(doc: { type?: string; attrs?: Record<string, unknown>; content?: unknown[] } | null, into: Set<number>) {
+  if (!doc || typeof doc !== 'object') return;
+  const id = doc.attrs?.attachmentId;
+  if (doc.type === 'image' && isAttachmentId(id)) into.add(id);
+  if (Array.isArray(doc.content)) doc.content.forEach(child => collectAttachments(child as typeof doc, into));
+}
+
 export const DROPPED_IMAGE = '\u0000dropped-image\u0000';
 
 export const PageImage = Node.create({

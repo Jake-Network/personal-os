@@ -7,14 +7,15 @@ import Link from 'next/link';
 
 import { ChevronRight, Copy, MoreHorizontal, Plus, Star, StarOff, Trash2 } from 'lucide-react';
 
-import { duplicatePage, movePage, setPageFavorite, trashPage } from '@/api-client/generated/pages/pages';
-import { type PageSummary } from '@/api-client/model';
+import { duplicatePage, getGetPageQueryKey, movePage, setPageFavorite, trashPage } from '@/api-client/generated/pages/pages';
+import { type PageDetail, type PageSummary } from '@/api-client/model';
 import { notify } from '@/components/notify';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 
 import { invalidatePageLists, newRequestId, pageErrorMessage, pageHref, untitled } from '../api';
 import { useNewPage } from '../hooks/use-new-page';
+import { acknowledgePageWrite } from '../hooks/use-page-save';
 import { buildTree, type DropPosition, dropTarget, inSidebarTree, type TreeNode } from '../tree';
 import { useWorkspace } from './notes-workspace';
 import { PageIcon } from './page-icon';
@@ -27,7 +28,11 @@ export function usePageActions() {
   return {
     async favorite(page: PageSummary, favorite: boolean) {
       try {
-        await setPageFavorite(page.id, { favorite });
+        const result = await setPageFavorite(page.id, { favorite });
+        // The page header reads the detail; the version and body are untouched by a favorite, so only the flag moves.
+        queryClient.setQueryData<PageDetail>(getGetPageQueryKey(page.id), current =>
+          current ? { ...current, favorited_at: result.favorited_at } : current,
+        );
         await invalidatePageLists(queryClient);
       } catch (error) {
         notify.error(pageErrorMessage(error));
@@ -96,7 +101,14 @@ function TreeRow({ node, depth }: { node: TreeNode; depth: number }) {
     const draggedPage = pages.find(p => p.id === dragged);
     if (!target || !draggedPage) return;
     try {
-      await movePage(dragged, { request_id: newRequestId(), expected_version: draggedPage.version, parent_id: target.parentId, index: target.index });
+      const moved = await movePage(dragged, {
+        request_id: newRequestId(),
+        expected_version: draggedPage.version,
+        parent_id: target.parentId,
+        index: target.index,
+      });
+      // An open editor of the moved page adopts the new version instead of conflicting with this tab's own move.
+      acknowledgePageWrite(queryClient, moved, draggedPage.version);
       if (position === 'inside') toggle(page.id, true);
     } catch (error) {
       notify.error(pageErrorMessage(error));

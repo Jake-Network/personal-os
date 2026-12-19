@@ -141,8 +141,11 @@ def _mention_context(content: dict, table: str, record_id: int) -> str | None:
         if found or not isinstance(node, dict):
             return
         if node.get("type") in page_content.TEXTBLOCKS:
-            for child in node.get("content") or []:
-                attrs = child.get("attrs") or {} if isinstance(child, dict) else {}
+            for child in node.get("content") or [] if isinstance(node.get("content"), list) else []:
+                # Bodies from before validation are read as they were stored: anything may sit here.
+                if not isinstance(child, dict):
+                    continue
+                attrs = child.get("attrs") if isinstance(child.get("attrs"), dict) else {}
                 if child.get("type") == "recordMention" and attrs.get("table") == table and attrs.get("id") == record_id:
                     found.append(page_content.inline_text(node).strip()[:SNIPPET_BEFORE + SNIPPET_AFTER * 2])
                     return
@@ -207,7 +210,7 @@ def _tags(values: list[str]) -> list[str]:
     return out
 
 
-def _check_content(session: Session, content, page_id: int | None, *, attachments: bool = True) -> dict:
+def _check_content(session: Session, content, page_id: int | None) -> dict:
     """The normalised body. Images may only refer to attachments of this page."""
     if not isinstance(content, dict):
         raise PageInvalid("content_must_be_object")
@@ -217,12 +220,25 @@ def _check_content(session: Session, content, page_id: int | None, *, attachment
         checked = page_content.check(content)
     except page_content.ContentInvalid as exc:
         raise PageInvalid(str(exc)) from exc
-    if attachments and checked.attachment_ids:
+    if checked.attachment_ids:
         owned = set() if page_id is None else set(session.scalars(select(PageAttachment.id).where(
             PageAttachment.page_id == page_id, PageAttachment.id.in_(checked.attachment_ids))))
         if checked.attachment_ids - owned:
             raise PageInvalid("attachment_not_found")
     return checked.doc
+
+
+def _restorable(session: Session, content, page_id: int) -> dict:
+    """A revision's body as a body the next save accepts: one saved before validation is repaired, and an image
+    whose attachment was deleted since becomes a placeholder, so restoring never leaves the page unsaveable."""
+    owned = set(session.scalars(select(PageAttachment.id).where(PageAttachment.page_id == page_id)))
+    try:
+        doc = page_content.salvage(content, owned).doc
+    except page_content.ContentInvalid as exc:
+        raise PageInvalid(str(exc)) from exc
+    if len(json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode()) > MAX_CONTENT_BYTES:
+        raise PageInvalid("content_too_large")
+    return doc
 
 
 def _reindex(session: Session, page: Page) -> None:
@@ -439,8 +455,7 @@ def restore_revision(session: Session, page_id: int, revision_id: int, body) -> 
     _check_live(page)
     _check_version(page, body.expected_version)
     source = revision(session, page_id, revision_id)
-    # An image whose attachment was deleted since stays a broken image rather than blocking the restore.
-    page.title, page.content = source.title, _check_content(session, source.content, page.id, attachments=False)
+    page.title, page.content = source.title, _restorable(session, source.content, page.id)
     page.version += 1
     page.updated_at = now()
     _add_revision(session, page, "restore")

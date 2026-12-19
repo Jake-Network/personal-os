@@ -99,6 +99,28 @@ test('a save that lost the race shows a conflict instead of overwriting', async 
   await expect(alert).toBeHidden();
 });
 
+test('a conflicted draft survives leaving the note inside the app', async ({ page }) => {
+  await signIn(page);
+  const other = await api<PageRow>(page, 'POST', '/api/pages', { request_id: rid(), title: 'E2E 잠시 다른 노트' });
+  const created = await api<PageRow>(page, 'POST', '/api/pages', { request_id: rid(), title: 'E2E 이동 충돌', content: doc('원래 본문') });
+  await page.goto(`/reflect/notes/${created.id}`);
+  await expect(editor(page)).toContainText('원래 본문');
+  await api(page, 'PATCH', `/api/pages/${created.id}`, { request_id: rid(), expected_version: created.version, title: 'E2E 이동 충돌 다른 탭' });
+  await editor(page).locator('p').first().click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' 지키고 싶은 초안');
+  const alert = page.getByRole('alert').filter({ hasText: '다른 곳에서 이 페이지가 수정되었습니다' });
+  await expect(alert).toBeVisible();
+  // Leave through the sidebar and come back: the draft and the conflict are still there.
+  const tree = page.getByRole('tree', { name: '페이지' });
+  await tree.getByRole('link', { name: 'E2E 잠시 다른 노트' }).click();
+  await expect(page).toHaveURL(new RegExp(`/reflect/notes/${other.id}$`));
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/reflect/notes/${created.id}$`));
+  await expect(editor(page)).toContainText('원래 본문 지키고 싶은 초안');
+  await expect(alert).toBeVisible();
+});
+
 test('restore an earlier revision from the history sheet', async ({ page }) => {
   await signIn(page);
   const created = await api<PageRow>(page, 'POST', '/api/pages', { request_id: rid(), title: 'E2E 수정 기록', content: doc('첫 버전 본문') });
@@ -141,6 +163,13 @@ test('trash and restore, backlinks and export', async ({ page }) => {
   await expect(page.getByLabel('페이지 제목')).toBeDisabled();
   await page.getByRole('button', { name: '복원' }).click();
   await expect(page.getByText('이 페이지는 휴지통에 있습니다.')).toBeHidden();
+  // Restoring raised the version in this tab: the next edit saves instead of conflicting with it.
+  await editor(page).locator('p').first().click();
+  await page.keyboard.press('End');
+  const saved = savedPatch(page);
+  await page.keyboard.type(' 복원 뒤 수정');
+  await saved;
+  await expect(page.getByRole('alert').filter({ hasText: '다른 곳에서 이 페이지가 수정되었습니다' })).toBeHidden();
 });
 
 test("today's journal and a page from a template", async ({ page }) => {

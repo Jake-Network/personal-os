@@ -28,7 +28,9 @@ def _inline_text(node):
         elif child.get("type") == "hardBreak":
             parts.append("\n")
         elif child.get("type") == "recordMention":
-            label = (child.get("attrs") or {}).get("label")
+            # Bodies saved before validation can hold any JSON here (a list or string for attrs).
+            attrs = child.get("attrs")
+            label = attrs.get("label") if isinstance(attrs, dict) else None
             parts.append(label if isinstance(label, str) else "")
     return "".join(parts)
 

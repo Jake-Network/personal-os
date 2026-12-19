@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
-from app.modules.database.model import Goal, Page, PageAttachment, PageBlock, PageLink
+from app.modules.database.model import Goal, Page, PageAttachment, PageBlock, PageLink, PageRevision
 from app.modules.pages import content as page_content
 from app.modules.pages.markdown import page_markdown, to_markdown
 
@@ -119,6 +119,63 @@ def test_depth_is_bounded():
         assert str(exc) == "content_too_deep"
     else:
         raise AssertionError("deep document accepted")
+
+
+def test_salvage_repairs_legacy_bodies_into_bodies_check_accepts():
+    legacy = {"type": "doc", "content": [
+        {"type": "paragraph", "content": [text("앞 "), {"type": "recordMention", "attrs": ["x"]}, 7,
+                                          {"type": "text", "text": "굵게", "marks": [{"type": "underline"}]}]},
+        {"type": "embed", "content": [para(text("모르는 블록"))]},
+        {"type": "bulletList", "content": [para(text("항목이 아닌 문단"))]},
+        {"type": "details", "content": [{"type": "detailsSummary", "content": [text("토글")]}]},
+        {"type": "callout", "content": []},
+        {"type": "image", "attrs": {"attachmentId": 41, "alt": "지운 그림"}},
+        {"type": "image", "attrs": {"attachmentId": 42}},
+    ]}
+    salvaged = page_content.salvage(legacy, owned={42}).doc
+    assert page_content.check(salvaged).doc == salvaged
+    assert page_content.plain_text(salvaged).split("\n") == [
+        "앞 굵게", "모르는 블록", "항목이 아닌 문단", "토글", f"{page_content.MISSING_IMAGE} 지운 그림"]
+    assert salvaged["content"][-1] == {"type": "image", "attrs": {"attachmentId": 42, "alt": None, "title": None}}
+
+
+def test_restoring_a_legacy_revision_or_one_with_a_deleted_image_leaves_the_page_saveable(client, session):
+    page = new(client, title="복원")
+    attachment = client.post(f"/api/pages/{page['id']}/attachments", files={"file": ("a.png", PNG, "image/png")}).json()
+    page = save(client, page, content=doc(para(text("그림 위")), {"type": "image", "attrs": {
+        "attachmentId": attachment["id"], "alt": "사진"}})).json()
+    with_image = client.get(f"/api/pages/{page['id']}/revisions").json()[0]
+    assert client.delete(f"/api/pages/attachments/{attachment['id']}").status_code == 204
+    # A revision stored before validation existed: the previous API accepted any JSON body.
+    legacy = PageRevision(page_id=page["id"], version=0, title="옛 본문", reason="edit", content={"type": "doc", "content": [
+        {"type": "paragraph", "content": [text("옛 "), {"type": "recordMention", "attrs": "x"}]},
+        {"type": "bulletList", "content": []}]})
+    session.add(legacy)
+    session.commit()
+
+    for revision_id, expected in ((with_image["id"], ["그림 위", f"{page_content.MISSING_IMAGE} 사진"]),
+                                  (legacy.id, ["옛"])):
+        restored = client.post(f"/api/pages/{page['id']}/revisions/{revision_id}/restore",
+                               json={"request_id": rid(), "expected_version": page["version"]})
+        assert restored.status_code == 200, restored.text
+        page = restored.json()
+        assert page_content.plain_text(page["content"]).split("\n") == expected
+        # An unrelated edit saves the restored body as it is.
+        edited = save(client, page, content=doc(*page["content"]["content"], para(text("이어서"))))
+        assert edited.status_code == 200, edited.text
+        page = edited.json()
+
+
+def test_backlinks_read_legacy_bodies_without_failing(client, session):
+    target = new(client, title="대상")
+    source = new(client, title="옛 노트")
+    row = session.get(Page, source["id"])
+    row.content = {"type": "doc", "content": [{"type": "paragraph", "content": [
+        7, {"type": "recordMention", "attrs": ["x"]}, text("다시 "), mention("pages", target["id"], "대상")]}]}
+    session.add(PageLink(page_id=source["id"], target_table="pages", target_id=target["id"]))
+    session.commit()
+    rows = client.get(f"/api/pages/{target['id']}/backlinks").json()
+    assert [(r["page"]["id"], r["context"]) for r in rows] == [(source["id"], "다시 대상")]
 
 
 # ---- derived blocks, body search ---------------------------------------------------------------------

@@ -24,6 +24,11 @@ export const mentionKey = (table: string, id: number) => `${table}:${id}`;
  */
 export class EditorBridge {
   callbacks: EditorCallbacks = {};
+  /**
+   * Attachments of the page being edited, as far as this editor knows: the ones in the loaded body and the ones it
+   * uploaded. A pasted image must be one of them; another page's image would make the server reject the save.
+   */
+  readonly ownedAttachments = new Set<number>();
   private linkOpener: (() => boolean) | null = null;
   private readonly mentionViews = new Set<() => void>();
 

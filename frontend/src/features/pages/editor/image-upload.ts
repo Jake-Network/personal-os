@@ -131,6 +131,7 @@ export function uploadImage(view: EditorView, bridge: EditorBridge, file: File, 
     () => upload(file),
     (result, state) => {
       if (!isAttachmentId(result?.attachmentId)) throw new Error('서버가 첨부 번호를 돌려주지 않았습니다.');
+      bridge.ownedAttachments.add(result.attachmentId);
       return state.schema.nodes.image.create({ attachmentId: result.attachmentId });
     },
     '이미지를 올리지 못했습니다.',

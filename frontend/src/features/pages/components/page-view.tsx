@@ -33,7 +33,7 @@ import { contentSignature } from '../content-signature';
 import { exportUrl, invalidatePage, invalidatePageLists, newRequestId, pageErrorMessage, pageHref, untitled } from '../api';
 import { type MentionTarget, NoteEditor, toMarkdown } from '../editor';
 import { type PageFields } from '../hooks/save-queue';
-import { usePageSave } from '../hooks/use-page-save';
+import { acknowledgePageWrite, usePageSave } from '../hooks/use-page-save';
 import { ancestors } from '../tree';
 import { EmojiPicker } from './emoji-picker';
 import { useWorkspace } from './notes-workspace';
@@ -95,18 +95,30 @@ function PageSession({ snapshot, onReload }: { snapshot: PageDetail; onReload: (
   const confirm = useConfirm();
   const actions = usePageActions();
   const save = usePageSave(snapshot);
-  const [local, setLocal] = useState<PageFields>({});
-  const [title, setTitle] = useState(snapshot.title);
+  // Edits not saved when this page was last left (a conflict, a failed save) come back instead of the server copy.
+  const [{ content: draftContent, title: draftTitle, ...draftFields }] = useState(save.draft);
+  const initialContent = (draftContent ?? snapshot.content) as JSONContent;
+  const [local, setLocal] = useState<PageFields>(draftFields);
+  const [title, setTitle] = useState(draftTitle ?? snapshot.title);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const latestDoc = useRef<JSONContent>(snapshot.content as JSONContent);
+  const latestDoc = useRef<JSONContent>(initialContent);
   // What was last saved or queued; editor-only changes (block IDs, the trailing paragraph) do not save.
-  const lastSignature = useRef(contentSignature(snapshot.content as JSONContent));
-  const versionRef = useRef(snapshot.version);
+  const lastSignature = useRef(contentSignature(initialContent));
   const trashed = live.trashed_at !== null;
   const page = useMemo(() => ({ ...live, ...local, title }) as PageDetail, [live, local, title]);
-  useEffect(() => {
-    versionRef.current = live.version;
-  }, [live.version]);
+
+  /** Load the server's copy: the unsaved edits are dropped for good (the conflict banner offers to copy them first). */
+  const reload = async () => {
+    save.discard();
+    await onReload();
+  };
+
+  /** Server reads (duplicate, export) must see what the editor shows: wait for the save, or say why not. */
+  const saveFirst = async () => {
+    if (await save.whenSaved()) return true;
+    notify.error('저장되지 않은 변경이 있습니다. 저장 문제를 먼저 해결하세요.');
+    return false;
+  };
 
   const change = useCallback(
     (fields: PageFields, delay = 0) => {
@@ -135,7 +147,10 @@ function PageSession({ snapshot, onReload }: { snapshot: PageDetail; onReload: (
 
   const restoreFromTrash = async () => {
     try {
-      await restorePage(page.id);
+      const before = save.currentVersion();
+      const restored = await restorePage(page.id);
+      // Restoring raised the version; this editor made that write, so its next save must not conflict with it.
+      acknowledgePageWrite(queryClient, restored, before);
       await Promise.all([invalidatePageLists(queryClient), invalidatePage(queryClient, page.id)]);
       notify.success('페이지를 복원했습니다.');
     } catch (error) {
@@ -246,7 +261,7 @@ function PageSession({ snapshot, onReload }: { snapshot: PageDetail; onReload: (
             <DropdownMenuItem
               disabled={trashed}
               onSelect={async () => {
-                save.flush();
+                if (!(await saveFirst())) return;
                 const copy = await actions.duplicate(page);
                 if (copy) router.push(pageHref(copy.id));
               }}>
@@ -257,11 +272,16 @@ function PageSession({ snapshot, onReload }: { snapshot: PageDetail; onReload: (
               <History />
               수정 기록
             </DropdownMenuItem>
-            <DropdownMenuItem asChild>
-              <a href={exportUrl(page.id)} download onClick={() => save.flush()}>
-                <Download />
-                마크다운으로 내보내기
-              </a>
+            <DropdownMenuItem
+              onSelect={async () => {
+                if (!(await saveFirst())) return;
+                const link = document.createElement('a');
+                link.href = exportUrl(page.id);
+                link.download = '';
+                link.click();
+              }}>
+              <Download />
+              마크다운으로 내보내기
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <div className='px-2 py-1 text-xs text-faint'>
@@ -311,7 +331,7 @@ function PageSession({ snapshot, onReload }: { snapshot: PageDetail; onReload: (
           <Button size='sm' onClick={() => void copyMine()}>
             내 내용 복사
           </Button>
-          <Button size='sm' variant='primary' onClick={() => void onReload()}>
+          <Button size='sm' variant='primary' onClick={() => void reload()}>
             최신 내용 불러오기
           </Button>
         </div>
@@ -370,7 +390,7 @@ function PageSession({ snapshot, onReload }: { snapshot: PageDetail; onReload: (
         </div>
         <PageProperties page={page} disabled={trashed} onChange={fields => change(fields)} />
         <NoteEditor
-          initialContent={snapshot.content as JSONContent}
+          initialContent={initialContent}
           editable={!trashed}
           autoFocus={!snapshot.title && !trashed}
           className={cn(!trashed && '-mx-3 md:-ml-[3.75rem] md:-mr-5')}
@@ -393,12 +413,12 @@ function PageSession({ snapshot, onReload }: { snapshot: PageDetail; onReload: (
         open={historyOpen}
         onOpenChange={setHistoryOpen}
         pageId={page.id}
-        currentVersion={() => versionRef.current}
+        currentVersion={save.currentVersion}
         canRestore={() => save.status === 'saved'}
         onRestored={async restored => {
           queryClient.setQueryData(getGetPageQueryKey(restored.id), restored);
           await invalidatePageLists(queryClient);
-          await onReload();
+          await reload();
         }}
       />
     </div>

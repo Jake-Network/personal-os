@@ -4,11 +4,26 @@ import { fromMarkdown } from './editor';
 
 const FRONT_MATTER = /^---\n[\s\S]*?\n---\n/;
 
-/** Images cannot travel with a markdown file (they are attachments of the page they were exported from). */
+/** Containers that cannot exist empty: a list or table left without items goes; the rest get an empty paragraph. */
+const DROP_WHEN_EMPTY = new Set(['bulletList', 'orderedList', 'taskList', 'table', 'tableRow']);
+const FILL_WHEN_EMPTY = new Set(['blockquote', 'callout', 'detailsContent', 'tableCell', 'tableHeader']);
+const NEEDS_PARAGRAPH_FIRST = new Set(['listItem', 'taskItem']);
+
+/**
+ * Images cannot travel with a markdown file (they are attachments of the page they were exported from). Removing one
+ * can empty the container that held it (a toggle, a callout, a list item holding only an image), at any depth, so the
+ * containers are refilled or dropped to keep the document loadable and saveable.
+ */
 function withoutImages(node: JSONContent): JSONContent | null {
   if (node.type === 'image') return null;
   if (!node.content) return node;
   const content = node.content.map(withoutImages).filter((n): n is JSONContent => n !== null);
+  const type = node.type ?? '';
+  if (!content.length && node.content.length) {
+    if (DROP_WHEN_EMPTY.has(type)) return null;
+    if (FILL_WHEN_EMPTY.has(type)) content.push({ type: 'paragraph' });
+  }
+  if (NEEDS_PARAGRAPH_FIRST.has(type) && content[0]?.type !== 'paragraph') content.unshift({ type: 'paragraph' });
   return { ...node, content };
 }
 

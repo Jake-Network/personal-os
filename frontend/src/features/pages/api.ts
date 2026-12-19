@@ -70,6 +70,9 @@ export const isConflict = (error: unknown) => error instanceof ApiError && error
 /** No response at all: the write may or may not have landed, so it is retried with the same request ID. */
 export const isUnreachable = (error: unknown) => error instanceof ApiError && (error.status === 0 || error.status >= 502);
 
+/** The server refused the write (4xx) and did not apply it, so corrected fields may be sent as a new request. */
+export const isRejected = (error: unknown) => error instanceof ApiError && error.status >= 400 && error.status < 500;
+
 /** Everything that lists pages: the tree, trash, search, backlinks. */
 export function invalidatePageLists(queryClient: QueryClient) {
   return Promise.all([

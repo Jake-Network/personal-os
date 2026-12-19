@@ -92,7 +92,11 @@ def test_blocks_links_revision_backfills_existing_bodies_and_tolerates_legacy_js
             '{"table": "goals", "id": 7, "label": "목표"}}]}, {"type": "paragraph", "content": "broken"}]}')
     try:
         with engine.begin() as connection:
-            for page_id, content in ((1, body), (2, "{}"), (3, '{"type": "doc"}'), (4, "[1, 2]")):
+            malformed = ('{"type": "doc", "content": [{"type": "paragraph", "content": ['
+                         '{"type": "text", "text": "깨진 언급 "}, {"type": "recordMention", "attrs": ["x"]}, '
+                         '{"type": "recordMention", "attrs": "label"}, 7, {"type": "text", "text": 3}]}, '
+                         '{"type": "recordMention", "attrs": [1]}, {"type": "image", "attrs": "x"}]}')
+            for page_id, content in ((1, body), (2, "{}"), (3, '{"type": "doc"}'), (4, "[1, 2]"), (5, malformed)):
                 connection.execute(text(
                     "INSERT INTO pages (id, position, title, kind, tags, content, version, created_at, updated_at) "
                     "VALUES (:id, :id, '합성', 'note', '[]', CAST(:content AS json), 1, '2026-12-19', '2026-12-19')"),
@@ -100,13 +104,14 @@ def test_blocks_links_revision_backfills_existing_bodies_and_tolerates_legacy_js
         command.upgrade(config, "head")
         with engine.begin() as connection:
             blocks = connection.execute(text("SELECT page_id, position, block_id, type, text FROM page_blocks")).all()
-            assert [tuple(b) for b in blocks] == [(1, 0, "b-1", "paragraph", "합성 본문 목표")]
+            assert [tuple(b) for b in blocks] == [(1, 0, "b-1", "paragraph", "합성 본문 목표"),
+                                                  (5, 0, None, "paragraph", "깨진 언급")]
             links = connection.execute(text("SELECT page_id, target_table, target_id FROM page_links")).all()
             assert [tuple(link) for link in links] == [(1, "goals", 7)]
-            assert connection.execute(text("SELECT count(*) FROM pages WHERE favorited_at IS NULL")).scalar_one() == 4
+            assert connection.execute(text("SELECT count(*) FROM pages WHERE favorited_at IS NULL")).scalar_one() == 5
         command.downgrade(config, "0021_pages")
         with engine.begin() as connection:
             assert not {"page_blocks", "page_links"} & set(inspect(connection).get_table_names(schema=own_schema(connection)))
-            assert connection.execute(text("SELECT count(*) FROM pages")).scalar_one() == 4
+            assert connection.execute(text("SELECT count(*) FROM pages")).scalar_one() == 5
     finally:
         engine.dispose()
