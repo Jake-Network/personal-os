@@ -100,7 +100,7 @@ Personal OS는 한 사람의 자산 포트폴리오, 재무 상태와 구조, �
 
 변경한 동작을 입증하는 가장 작은 의미 있는 검증부터 실행한다. 작업 중에는 아래 표의 관련 테스트 파일만 `pytest tests/test_x.py`로 실행한다. 보안·숫자·마이그레이션·동시성 변경에는 관련 회귀 검증을 포함하고, 전체 스위트는 커밋 직전이나 fixture·DB·공용 런타임처럼 영향이 넓은 변경에만 실행한다. 문서만 변경했으면 경로·명령·코드와의 일치 및 diff를 확인한다.
 
-의존성 변경은 잠금 파일을 재생성한 뒤 CI의 `pip-audit`·`yarn audit` 검사도 실행한다. Python은 `.python-version`, Node는 `frontend/.node-version`과 Dockerfile의 패치 버전을 함께 유지한다. 패키지 감사 통과를 컨테이너 OS 전체 검사나 운영 이미지 교체 완료로 보고하지 않는다.
+의존성 변경은 잠금 파일을 재생성한 뒤 CI의 `pip-audit`·`yarn audit` 검사도 실행한다. CI의 `pip-audit`는 고친 버전이 아직 없는 orjson 권고 4건(`PYSEC-2026-4403`~`4406`, langgraph·langsmith의 필수 의존성)만 ID로 제외한다. 고친 orjson이 나오면 제외를 지운다. Python은 `.python-version`, Node는 `frontend/.node-version`과 Dockerfile의 패치 버전을 함께 유지한다. 패키지 감사 통과를 컨테이너 OS 전체 검사나 운영 이미지 교체 완료로 보고하지 않는다.
 
 ```bash
 # 백엔드: 폐기용 PostgreSQL 컨테이너에서만 실행한다(운영 DB 컨테이너와 별개)
