@@ -18,6 +18,7 @@ import { Input } from '@/components/ui/input';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { dateOnly } from '@/lib/utils/format';
 
+import { RelatedNotes } from '@/features/pages/components/related-notes';
 import { DataForm } from '@/features/personal-data/components/data-form';
 import { useRecordParam } from '@/features/personal-data/hooks/use-record-param';
 import { type OpenApiSpec, schemaFields } from '@/features/personal-data/utils/schema-fields';
@@ -311,6 +312,7 @@ export function CareerView({ recordId }: { recordId: number | null }) {
                 }
               />
             )}
+            {editing?.kind === 'project' && <RelatedNotes table='career_records' id={editing.id} title={editing.title} />}
           </div>
         </SheetContent>
       </Sheet>

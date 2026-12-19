@@ -53,6 +53,8 @@ class AskRequest(BaseModel):
     exclude: list[Category] = []
     document_search: bool = True
     document_ids: list[int] | None = Field(default=None, max_length=5)
+    # Search the notes the user shared for consultation (off by default, per request).
+    note_search: bool = False
     web_search: bool = False
     web_query: str | None = Field(default=None, min_length=1, max_length=300)
     allow_data_recording: bool = False
@@ -77,7 +79,7 @@ class AskRequest(BaseModel):
             playbook_ids=tuple(self.playbook_ids), playbook_slugs=(slug,) if slug else (),
             categories=frozenset(self.categories) if self.categories is not None else None,
             exclude=frozenset(self.exclude),
-            document_search=self.document_search,
+            document_search=self.document_search, note_search=self.note_search,
             web_search=self.web_search, web_query=self.web_query,
             allow_data_recording=self.allow_data_recording,
             document_ids=tuple(self.document_ids) if self.document_ids is not None else None,

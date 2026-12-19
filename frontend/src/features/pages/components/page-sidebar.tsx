@@ -11,13 +11,13 @@ import { BookOpen, CalendarDays, FileUp, LayoutGrid, Plus, RotateCcw, Search, Sq
 import { ApiError } from '@/api-client/api-error';
 import { createPage, openJournal, purgePage, restorePage, useListTrashedPages } from '@/api-client/generated/pages/pages';
 import { type PageCreateContent } from '@/api-client/model';
-import { useConfirm } from '@/components/confirm-dialog';
+import { useConfirmChoice } from '@/components/confirm-dialog';
 import { notify } from '@/components/notify';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { relative } from '@/lib/utils/format';
 import { cn } from '@/lib/utils';
 
-import { invalidatePageLists, newRequestId, pageErrorMessage, pageHref, untitled } from '../api';
+import { invalidatePageLists, newRequestId, pageErrorMessage, pageHref, PURGE_CONFIRM, untitled } from '../api';
 import { markdownToPage } from '../import-markdown';
 import { useNewPage } from '../hooks/use-new-page';
 import { useWorkspace } from './notes-workspace';
@@ -205,7 +205,7 @@ function TrashPopover() {
   const [filter, setFilter] = useState('');
   const trash = useListTrashedPages({ query: { enabled: open } });
   const queryClient = useQueryClient();
-  const confirm = useConfirm();
+  const confirmChoice = useConfirmChoice();
   const router = useRouter();
   const rows = (trash.data ?? []).filter(p => untitled(p).toLowerCase().includes(filter.trim().toLowerCase()));
 
@@ -220,15 +220,13 @@ function TrashPopover() {
   };
 
   const purge = async (id: number, title: string) => {
-    const ok = await confirm({
-      title: '영구 삭제할까요?',
-      description: `'${title}'과(와) 함께 휴지통에 들어간 하위 페이지, 수정 기록, 이미지가 지워지며 되돌릴 수 없습니다. 따로 휴지통에 넣은 하위 페이지는 남습니다.`,
-      confirmLabel: '영구 삭제',
-      destructive: true,
+    const choice = await confirmChoice({
+      ...PURGE_CONFIRM,
+      description: `'${title}'과(와) 함께 휴지통에 들어간 하위 페이지, 수정 기록, 이미지가 지워지며 되돌릴 수 없습니다. 따로 휴지통에 넣은 하위 페이지는 남습니다. 이 페이지를 근거로 쓴 과거 상담 답변은 다시 전송되지 않습니다.`,
     });
-    if (!ok) return;
+    if (!choice.ok) return;
     try {
-      await purgePage(id);
+      await purgePage(id, { purge_evidence: choice.option });
       await invalidatePageLists(queryClient);
       notify.success('영구 삭제했습니다.');
     } catch (error) {

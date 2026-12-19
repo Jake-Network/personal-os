@@ -49,6 +49,10 @@ const FLAG_TEXT: Record<string, string> = {
   web_excerpts_trimmed: '전송 예산에 맞춰 웹 발췌 일부 생략',
   history_document_evidence_omitted: '대화 맥락은 유지했으며 일부 과거 문서 인용은 길이 제한으로 생략했습니다',
   no_matching_documents: '검색 범위에 공유 가능한 문서가 없습니다',
+  no_shared_notes: '상담에 공유한 노트가 없습니다',
+  no_relevant_notes: '공유한 노트에서 관련 내용을 찾지 못했습니다',
+  notes_index_pending: '최근 수정한 노트 일부가 아직 검색에 반영되지 않았습니다',
+  note_semantic_search_unavailable: '임베딩 서버를 쓸 수 없어 노트를 단어로만 찾았습니다',
   document_embedding_reindex_required: '문서 검색 설정이 바뀌어 다시 처리가 필요합니다',
   document_embedding_unavailable: '문서 검색 모델에 연결할 수 없습니다',
   no_relevant_document_chunks: '질문을 뒷받침할 문서 구간을 찾지 못했습니다',
@@ -115,6 +119,7 @@ export function flagText(code: string): string {
 
 export const TABLE_LABEL: Record<string, string> = {
   document_chunks: '문서 근거',
+  pages: '노트',
   accounts: '계좌',
   other_assets: '기타 자산',
   liabilities: '부채',
@@ -136,6 +141,7 @@ export const TABLE_LABEL: Record<string, string> = {
 
 export const TOOL_LABEL: Record<string, string> = {
   search_documents: '문서 검색',
+  search_notes: '노트 검색',
   search_sessions: '이전 상담 검색',
   search_history: '과거 대화 검색',
   get_accounts_summary: '계좌·자산·부채',
@@ -157,6 +163,7 @@ export const ACTION_LABEL: Record<string, string> = {
   create_task: '할 일 추가',
   calendar_update: '일정 변경',
   goal_update: '목표 수정',
+  note_append: '노트에 추가',
 };
 
 export const MEMORY_KIND_LABEL: Record<string, string> = {

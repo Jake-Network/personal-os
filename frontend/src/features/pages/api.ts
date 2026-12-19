@@ -73,6 +73,18 @@ export const isUnreachable = (error: unknown) => error instanceof ApiError && (e
 /** The server refused the write (4xx) and did not apply it, so corrected fields may be sent as a new request. */
 export const isRejected = (error: unknown) => error instanceof ApiError && error.status >= 400 && error.status < 500;
 
+/** The purge confirmation: what goes, and the choice to delete the consultation evidence that cited it too. */
+export const PURGE_CONFIRM = {
+  title: '영구 삭제할까요?',
+  description: '이 페이지와 함께 휴지통에 들어간 하위 페이지, 수정 기록, 이미지가 지워지며 되돌릴 수 없습니다. 이 페이지를 근거로 쓴 과거 상담 답변은 다시 전송되지 않습니다.',
+  confirmLabel: '영구 삭제',
+  destructive: true,
+  option: {
+    label: '상담에 남은 근거도 삭제',
+    description: '이 페이지를 인용한 과거 상담의 근거 발췌와 분석 결과를 지웁니다. 질문과 답변 텍스트는 남습니다.',
+  },
+} as const;
+
 /** Everything that lists pages: the tree, trash, search, backlinks. */
 export function invalidatePageLists(queryClient: QueryClient) {
   return Promise.all([

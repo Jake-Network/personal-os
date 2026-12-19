@@ -1,10 +1,12 @@
 """Editable pages: a tree of notes and journals whose body is one opaque editor JSON document.
 
-Phase 1 keeps pages local: no advisor tool, sharing policy or index reads them.
+Pages are local by default. Only a page the user shares (sharing_enabled) can reach the advisor, and only through
+app.modules.pages.notes_search when a request turns note search on (design D5-D7).
 """
 from datetime import date, datetime
 
-from sqlalchemy import JSON, Date, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint, text
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import JSON, Boolean, Date, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.modules.database.model.base import Base, UTCDateTime, utcnow
@@ -40,6 +42,21 @@ class Page(Base):
     trashed_with_id: Mapped[int | None] = mapped_column(Integer)
     # Set when the page is pinned to the sidebar's favorites; the time orders them.
     favorited_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    # Advisor sharing (D5): off by default; topics (Category values) for topic exclusions. A page without topics is
+    # "topic unknown" and is never sent while any topic exclusion applies.
+    sharing_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    categories: Mapped[list[str]] = mapped_column(JSON, default=list, server_default=text("'[]'"))
+    # Note index job (D7), like document versions: one row-level lease, retries with backoff. index_retry_after is also
+    # the idle delay after an edit, so a page is indexed once its editing pauses, not on every keystroke.
+    index_status: Mapped[str] = mapped_column(String(16), default="pending", server_default=text("'pending'"))
+    index_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    index_retry_after: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    index_lease_owner: Mapped[str | None] = mapped_column(String(64))
+    index_lease_until: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    index_error: Mapped[str | None] = mapped_column(String(80))
+    # The pinned revision whose chunks are searchable now; a failed index keeps the previous one.
+    indexed_revision_id: Mapped[int | None] = mapped_column(ForeignKey("page_revisions.id", ondelete="SET NULL",
+                                                                       use_alter=True, name="fk_pages_indexed_revision"))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
 
@@ -77,9 +94,28 @@ class PageRevision(Base):
     version: Mapped[int] = mapped_column(Integer)
     title: Mapped[str] = mapped_column(String(200))
     content: Mapped[dict] = mapped_column(JSON)
-    reason: Mapped[str] = mapped_column(String(16))  # create | edit | restore
+    reason: Mapped[str] = mapped_column(String(16))  # create | edit | restore | index | append
+    # Indexed (and so citable) revisions are frozen: later edits start a new revision instead of merging into them.
+    pinned: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class PageChunk(Base):
+    """Search chunks of a pinned revision's model-mode markdown. A citation names the revision, never the live page.
+
+    embedding is null when the local embedding server was unavailable: the chunk is still found by words.
+    """
+    __tablename__ = "page_chunks"
+    __table_args__ = (UniqueConstraint("revision_id", "ordinal", name="uq_page_chunk_ordinal"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    page_id: Mapped[int] = mapped_column(ForeignKey("pages.id", ondelete="CASCADE"), index=True)
+    revision_id: Mapped[int] = mapped_column(ForeignKey("page_revisions.id", ondelete="CASCADE"), index=True)
+    ordinal: Mapped[int] = mapped_column(Integer)
+    section: Mapped[str | None] = mapped_column(String(200))
+    text: Mapped[str] = mapped_column(Text)
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(), nullable=True)
+    embedding_model: Mapped[str | None] = mapped_column(String(200))
 
 
 class PageAttachment(Base):

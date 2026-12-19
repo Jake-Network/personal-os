@@ -12,6 +12,9 @@ import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 
+import { RelatedNotes } from '@/features/pages/components/related-notes';
+import { type RecordTable } from '@/features/pages/record-links';
+
 import { RESOURCE_API, type Row } from '../api/resource-api';
 import { RESOURCES } from '../consts/resources';
 import { useInvalidateResource } from '../hooks/use-resource';
@@ -40,6 +43,13 @@ export interface RecordSheetProps {
   children?: ReactNode;
 }
 
+/** Records whose sheet lists the notes about them, by the table name pages use for mentions. */
+const NOTE_TABLE: Record<string, { table: RecordTable; title: (row: Row) => string }> = {
+  goals: { table: 'goals', title: row => String(row.title ?? '') },
+  tasks: { table: 'tasks', title: row => String(row.title ?? '') },
+  'job-applications': { table: 'job_applications', title: row => [row.company, row.role].filter(Boolean).join(' · ') },
+};
+
 /** The one way to add or edit a personal record: a side sheet with the schema-driven form. */
 export function RecordSheet({
   resource,
@@ -66,10 +76,12 @@ export function RecordSheet({
   const setDirty = useCallback((value: boolean) => {
     dirty.current = value;
   }, []);
+  const discardOk = async () => !dirty.current || confirm({ title: '저장하지 않은 변경을 버릴까요?', confirmLabel: '버리기', destructive: true });
   const closeUnlessDirty = async () => {
-    if (dirty.current && !(await confirm({ title: '저장하지 않은 변경을 버릴까요?', confirmLabel: '버리기', destructive: true }))) return;
+    if (!(await discardOk())) return;
     onClose();
   };
+  const notes = record ? NOTE_TABLE[resource] : undefined;
 
   const save = useMutation({
     retry: false,
@@ -152,6 +164,9 @@ export function RecordSheet({
                   )
                 }
               />
+            )}
+            {notes && record && open && (
+              <RelatedNotes table={notes.table} id={record.id} title={notes.title(record)} beforeLeave={discardOk} />
             )}
           </div>
         </SheetContent>

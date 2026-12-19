@@ -264,6 +264,7 @@ export * from './proposalItem';
 export * from './proposalItemPayload';
 export * from './proposalItemResultRef';
 export * from './providerSelection';
+export * from './purgePageParams';
 export * from './quoteRefreshConsent';
 export * from './quotesReplacementInput';
 export * from './rebuildHistoryIndexParams';

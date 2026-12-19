@@ -17,6 +17,7 @@ export interface RunCreate {
   exclude?: Category[];
   document_search?: boolean;
   document_ids?: number[] | null;
+  note_search?: boolean;
   web_search?: boolean;
   web_query?: string | null;
   allow_data_recording?: boolean;

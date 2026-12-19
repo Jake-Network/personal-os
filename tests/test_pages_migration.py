@@ -8,7 +8,8 @@ import pytest
 from app.modules.database.migration_manager import alembic_config
 from app.modules.database.model import Base
 
-PAGE_TABLES = ("pages", "page_revisions", "page_attachments", "page_write_receipts", "page_blocks", "page_links")
+PAGE_TABLES = ("pages", "page_revisions", "page_attachments", "page_write_receipts", "page_blocks", "page_links",
+               "page_chunks")
 PREVIOUS = "0020_cashflow_rules_recurring"
 
 
@@ -29,6 +30,7 @@ def test_upgrade_preserves_existing_rows_and_downgrade_removes_only_pages(postgr
         command.upgrade(config, "head")
         with engine.begin() as connection:
             assert connection.execute(text("SELECT title FROM goals WHERE id = 41")).scalar_one() == "합성 목표"
+            assert connection.execute(text("SELECT COUNT(*) FROM page_chunks")).scalar_one() == 0
             connection.execute(text(
                 "INSERT INTO pages (id, position, title, kind, record_date, tags, goal_id, content, version, "
                 "created_at, updated_at) VALUES (1, 0, '합성 일기', 'journal', '2026-12-19', '[]', 41, "
@@ -37,6 +39,11 @@ def test_upgrade_preserves_existing_rows_and_downgrade_removes_only_pages(postgr
                 "INSERT INTO pages (id, position, title, kind, record_date, tags, content, version, created_at, "
                 "updated_at) VALUES (2, 1, '같은 날 노트', 'note', '2026-12-19', '[]', '{}', 1, "
                 "'2026-12-19', '2026-12-19')"))
+        with engine.begin() as connection:
+            # 0023: a page written without the new columns stays private, has no topics and is queued for indexing.
+            row = connection.execute(text("SELECT sharing_enabled, categories::text, index_status, index_attempts "
+                                          "FROM pages WHERE id = 1")).one()
+            assert (row[0], row[1], row[2], row[3]) == (False, "[]", "pending", 0)
         with pytest.raises(IntegrityError):
             with engine.begin() as connection:
                 connection.execute(text(

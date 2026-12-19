@@ -13,9 +13,12 @@ import { getListMemoriesQueryKey, useConfirmMemory, useRejectMemory, useListMemo
 import { getListProposalsQueryKey, useApprove, useReject } from '@/api-client/generated/proposals/proposals';
 import { getListTasksQueryKey, getListCalendarEventsQueryKey, getListGoalsQueryKey } from '@/api-client/generated/personal-data/personal-data';
 import { getSummaryQueryKey } from '@/api-client/generated/dashboard/dashboard';
+import { getGetPageQueryKey, useGetPage } from '@/api-client/generated/pages/pages';
 import type { ProposalItem } from '@/api-client/model';
 import { ACTION_LABEL, MEMORY_KIND_LABEL } from '@/lib/labels';
+import { cn } from '@/lib/utils';
 
+import { invalidatePageLists, untitled } from '@/features/pages/api';
 import { enumLabel, fieldLabel } from '@/features/personal-data/consts/resources';
 
 import type { MemoryProposal } from '../types';
@@ -36,7 +39,13 @@ export function ProposalCard({ proposal }: { proposal: Proposal }) {
             getListGoalsQueryKey(),
             getSummaryQueryKey(),
             ['advisor-workspace'],
-          ].map(queryKey => queryClient.invalidateQueries({ queryKey })),
+            // An approved note append changed a page (and may have created a journal).
+            ...(proposal.action === 'note_append' && typeof proposal.payload.page_id === 'number'
+              ? [getGetPageQueryKey(proposal.payload.page_id)]
+              : []),
+          ]
+            .map(queryKey => queryClient.invalidateQueries({ queryKey }))
+            .concat(proposal.action === 'note_append' ? [invalidatePageLists(queryClient).then(() => undefined)] : []),
         );
       },
     },
@@ -64,9 +73,9 @@ export function ProposalCard({ proposal }: { proposal: Proposal }) {
           .map(([k, v]) => (
             <div key={k} className='contents'>
               <dt className='text-muted-foreground'>{fieldLabel(k)}</dt>
-              <dd>
+              <dd className={cn(k === 'text' && 'whitespace-pre-wrap')}>
                 {k in before && <span className='text-muted-foreground'>{enumLabel(before[k])} → </span>}
-                {enumLabel(v)}
+                {proposal.action === 'note_append' && k === 'page_id' && typeof v === 'number' ? <NoteTitle id={v} /> : enumLabel(v)}
               </dd>
             </div>
           ))}
@@ -90,6 +99,14 @@ export function ProposalCard({ proposal }: { proposal: Proposal }) {
       )}
     </Card>
   );
+}
+
+/** The note an append targets, by its current title (local display only). */
+function NoteTitle({ id }: { id: number }) {
+  const page = useGetPage(id);
+  if (page.isPending) return <span className='text-faint'>불러오는 중…</span>;
+  if (!page.data) return <span className='text-warning'>찾을 수 없는 노트</span>;
+  return <span>{untitled(page.data)}</span>;
 }
 
 export function MemoryProposalCard({ memory }: { memory: MemoryProposal }) {

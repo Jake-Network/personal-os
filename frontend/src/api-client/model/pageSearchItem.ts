@@ -22,6 +22,9 @@ export interface PageSearchItem {
   version: number;
   trashed_at: string | null;
   favorited_at: string | null;
+  sharing_enabled: boolean;
+  categories: string[];
+  index_status: string;
   created_at: string;
   updated_at: string;
   snippet?: string | null;

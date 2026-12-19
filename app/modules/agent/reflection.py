@@ -328,7 +328,7 @@ async def reflect(session: Session, job_id: int, payload: dict, *, owner: str) -
     from app.modules.database.model.review_jobs import DecisionReviewRecord
     from app.modules.llm import run_policy
     from app.schema.advisor_runtime_schema import RunCreate
-    from app.modules.advisor.types import AskOptions
+    from app.modules.advisor.types import AskOptions, source_scope
 
     authorization = payload["authorization"]
     run_policy.require(session, authorization)
@@ -390,7 +390,7 @@ async def reflect(session: Session, job_id: int, payload: dict, *, owner: str) -
     excluded = advisor_manager.sharing_exclusions(session, options)
     from app.modules.context.source_policy import source_allowed
     if payload["source"] == "run" and not source_allowed(session, sources, excluded,
-            document_scope={"enabled": options.document_search, "document_ids": list(options.document_ids or [])}):
+            document_scope=source_scope(options)):
         # The old question and diagnostic strings may themselves contain revoked data.
         # Review only freshly assembled, permitted context in that case.
         question = "공유가 허용된 현재 기록에서 재사용할 상담 절차가 있는지 회고해 주세요."
@@ -456,7 +456,8 @@ async def reflect(session: Session, job_id: int, payload: dict, *, owner: str) -
     snapshot = session.get(ContextSnapshot, package.snapshot_id)
     taint = set(snapshot.context_categories if snapshot else []) | set(
         (snapshot.payload if snapshot else {}).get("history_categories", [])) | set(
-        (snapshot.payload if snapshot else {}).get("document_categories", []))
+        (snapshot.payload if snapshot else {}).get("document_categories", [])) | set(
+        (snapshot.payload if snapshot else {}).get("note_categories", []))
     # Lessons depend on every current record and catalog entry actually seen by this call,
     # including records added since the original consultation.
     lesson_sources = [*sources, {"table": "context_snapshots", "id": package.snapshot_id}]

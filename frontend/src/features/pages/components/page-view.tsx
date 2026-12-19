@@ -20,20 +20,23 @@ import {
   useListPageBacklinks,
 } from '@/api-client/generated/pages/pages';
 import { type PageDetail, type PageSummary } from '@/api-client/model';
-import { useConfirm } from '@/components/confirm-dialog';
+import { useConfirmChoice } from '@/components/confirm-dialog';
 import { EmptyState } from '@/components/empty-state';
 import { notify } from '@/components/notify';
 import { Skeleton } from '@/components/skeleton';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { dateTime, relative } from '@/lib/utils/format';
 import { cn } from '@/lib/utils';
 
 import { contentSignature } from '../content-signature';
-import { exportUrl, invalidatePage, invalidatePageLists, newRequestId, pageErrorMessage, pageHref, untitled } from '../api';
+import { exportUrl, invalidatePage, invalidatePageLists, newRequestId, pageErrorMessage, pageHref, PURGE_CONFIRM, untitled } from '../api';
 import { type MentionTarget, NoteEditor, toMarkdown } from '../editor';
 import { type PageFields } from '../hooks/save-queue';
 import { acknowledgePageWrite, usePageSave } from '../hooks/use-page-save';
+import { useRecordDirectory } from '../hooks/use-record-directory';
+import { isRecordTable, RECORD_KIND, recordKey, recordPath, searchRecords } from '../record-links';
 import { ancestors } from '../tree';
 import { EmojiPicker } from './emoji-picker';
 import { useWorkspace } from './notes-workspace';
@@ -41,16 +44,6 @@ import { PageIcon } from './page-icon';
 import { PageProperties } from './page-properties';
 import { usePageActions } from './page-tree';
 import { RevisionSheet } from './revision-sheet';
-
-/** Where a mention of a structured record opens. */
-const RECORD_HREF: Record<string, (id: number) => string> = {
-  pages: pageHref,
-  goals: id => `/plan/goals?record=${id}`,
-  tasks: id => `/plan/tasks?record=${id}`,
-  job_applications: id => `/career?record=${id}`,
-  career_records: id => `/career/records?record=${id}`,
-  decision_journal: id => `/reflect?record=${id}`,
-};
 
 export function PageView({ pageId }: { pageId: number }) {
   const query = useGetPage(pageId);
@@ -90,9 +83,13 @@ export function PageView({ pageId }: { pageId: number }) {
 function PageSession({ snapshot, onReload }: { snapshot: PageDetail; onReload: () => Promise<void> }) {
   const live = useGetPage(snapshot.id).data ?? snapshot;
   const { pages, titles, icons, toggle } = useWorkspace();
+  const directory = useRecordDirectory();
+  // Pages and structured records share the live chip maps; keys never collide (`${table}:${id}`).
+  const mentionLabels = useMemo(() => ({ ...directory.labels, ...titles }), [directory.labels, titles]);
+  const mentionIcons = useMemo(() => ({ ...directory.icons, ...icons }), [directory.icons, icons]);
   const router = useRouter();
   const queryClient = useQueryClient();
-  const confirm = useConfirm();
+  const confirmChoice = useConfirmChoice();
   const actions = usePageActions();
   const save = usePageSave(snapshot);
   // Edits not saved when this page was last left (a conflict, a failed save) come back instead of the server copy.
@@ -159,15 +156,10 @@ function PageSession({ snapshot, onReload }: { snapshot: PageDetail; onReload: (
   };
 
   const purge = async () => {
-    const ok = await confirm({
-      title: '영구 삭제할까요?',
-      description: '이 페이지와 함께 휴지통에 들어간 하위 페이지, 수정 기록, 이미지가 지워지며 되돌릴 수 없습니다.',
-      confirmLabel: '영구 삭제',
-      destructive: true,
-    });
-    if (!ok) return;
+    const choice = await confirmChoice(PURGE_CONFIRM);
+    if (!choice.ok) return;
     try {
-      await purgePage(page.id);
+      await purgePage(page.id, { purge_evidence: choice.option });
       queryClient.removeQueries({ queryKey: getGetPageQueryKey(page.id) });
       await invalidatePageLists(queryClient);
       router.push('/reflect/notes');
@@ -192,12 +184,25 @@ function PageSession({ snapshot, onReload }: { snapshot: PageDetail; onReload: (
         toggle(snapshot.id, true);
         return { table: 'pages', id: child.id, label: '제목 없음', icon: null };
       },
+      searchRecords: (q: string): MentionTarget[] =>
+        searchRecords(directory.records, q).map(record => ({
+          table: record.table,
+          id: record.id,
+          label: record.title,
+          icon: RECORD_KIND[record.table].icon,
+          group: RECORD_KIND[record.table].label,
+          detail: record.detail,
+        })),
       onOpenMention: ({ table, id }: { table: string; id: number }) => {
-        const href = RECORD_HREF[table]?.(id);
+        if (isRecordTable(table) && directory.resolved.has(table) && !directory.byKey.has(recordKey(table, id))) {
+          notify.error('연결된 항목을 찾을 수 없습니다. 삭제되었을 수 있습니다.');
+          return;
+        }
+        const href = recordPath(table, id);
         if (href) router.push(href);
       },
     }),
-    [snapshot.id, queryClient, router, toggle],
+    [snapshot.id, queryClient, router, toggle, directory],
   );
 
   // Ctrl/Cmd+S: save now instead of waiting for the pause.
@@ -232,6 +237,11 @@ function PageSession({ snapshot, onReload }: { snapshot: PageDetail; onReload: (
             <span className='truncate'>{untitled(page)}</span>
           </span>
         </nav>
+        {live.sharing_enabled && (
+          <Badge variant='accent' title='노트 검색을 켠 상담 질문에서 근거로 쓸 수 있습니다'>
+            상담 공유
+          </Badge>
+        )}
         <SaveIndicator status={save.status} updatedAt={live.updated_at} onRetry={save.retry} />
         <Button
           variant='ghost'
@@ -394,8 +404,10 @@ function PageSession({ snapshot, onReload }: { snapshot: PageDetail; onReload: (
           editable={!trashed}
           autoFocus={!snapshot.title && !trashed}
           className={cn(!trashed && '-mx-3 md:-ml-[3.75rem] md:-mr-5')}
-          mentionLabels={titles}
-          mentionIcons={icons}
+          mentionLabels={mentionLabels}
+          mentionIcons={mentionIcons}
+          mentionDetails={directory.details}
+          resolvedTables={directory.resolved}
           onChange={doc => {
             latestDoc.current = doc;
             const signature = contentSignature(doc);

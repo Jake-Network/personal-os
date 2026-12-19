@@ -65,13 +65,15 @@ async def lifespan(_app: FastAPI):
     from app.modules.jobs.job_manager import process_pending as process_jobs
     from app.modules.advisor.runtime.worker import process_pending as process_consultations
     from app.modules.agent.reflection import process_pending as process_reflections
+    from app.modules.pages.indexer import process_pending as process_note_index
     stop = asyncio.Event()
     workers = []
     if _app.state.security_schema_ready:
         workers = [asyncio.create_task(process_pending(db, stop)),
                    asyncio.create_task(process_jobs(db, stop)),
                    asyncio.create_task(process_consultations(db, stop)),
-                   asyncio.create_task(process_reflections(db, stop))]
+                   asyncio.create_task(process_reflections(db, stop)),
+                   asyncio.create_task(process_note_index(db, stop))]
     try:
         yield
     finally:

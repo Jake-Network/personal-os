@@ -39,6 +39,7 @@ import type {
   PageRevisionSummary,
   PageSearchItem,
   PageSummary,
+  PurgePageParams,
   RevisionRestore,
 } from '../../model';
 
@@ -744,10 +745,12 @@ export const useUpdatePage = <TError = ErrorType<HTTPValidationError>, TContext 
   return useMutation(getUpdatePageMutationOptions(options), queryClient);
 };
 /**
+ * Permanently delete a trashed page. Answers that cited it are never resent; with purge_evidence their captured
+ * context (snapshots, run copies) is deleted too, as for documents.
  * @summary Purge Page
  */
-export const purgePage = (pageId: number, options?: SecondParameter<typeof customInstance>, signal?: AbortSignal) => {
-  return customInstance<void>({ url: `/api/pages/${pageId}`, method: 'DELETE', signal }, options);
+export const purgePage = (pageId: number, params?: PurgePageParams, options?: SecondParameter<typeof customInstance>, signal?: AbortSignal) => {
+  return customInstance<void>({ url: `/api/pages/${pageId}`, method: 'DELETE', params, signal }, options);
 };
 
 export const getPurgePageMutationKey = () => ['purgePage'] as const;
@@ -764,9 +767,9 @@ export const getPurgePageMutationOptions = <TError = ErrorType<HTTPValidationErr
     : { mutation: { mutationKey }, request: undefined };
 
   const mutationFn: MutationFunction<Awaited<ReturnType<typeof purgePage>>, PurgePageMutationVariables> = props => {
-    const { pageId } = props ?? {};
+    const { pageId, params } = props ?? {};
 
-    return purgePage(pageId, requestOptions);
+    return purgePage(pageId, params, requestOptions);
   };
 
   return { mutationFn, ...mutationOptions };
@@ -775,7 +778,7 @@ export const getPurgePageMutationOptions = <TError = ErrorType<HTTPValidationErr
 export type PurgePageMutationResult = NonNullable<Awaited<ReturnType<typeof purgePage>>>;
 
 export type PurgePageMutationError = ErrorType<HTTPValidationError>;
-export type PurgePageMutationVariables = { pageId: number };
+export type PurgePageMutationVariables = { pageId: number; params?: PurgePageParams };
 
 /**
  * @summary Purge Page

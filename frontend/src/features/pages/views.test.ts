@@ -14,6 +14,7 @@ import {
   journalTitle,
   nextSort,
   recentlyEdited,
+  reviewQueue,
   sortPages,
   statusColumn,
 } from './views';
@@ -36,6 +37,9 @@ const page = (over: Partial<PageSummary> = {}): PageSummary => ({
   version: 1,
   trashed_at: null,
   favorited_at: null,
+  sharing_enabled: false,
+  categories: [],
+  index_status: 'ready',
   created_at: '2026-12-01T00:00:00Z',
   updated_at: '2026-12-01T00:00:00Z',
   ...over,
@@ -163,5 +167,30 @@ describe('highlightParts', () => {
       { text: 'a+b ', match: false },
       { text: '(c)', match: true },
     ]);
+  });
+});
+
+describe('reviewQueue', () => {
+  const now = Date.parse('2026-12-19T12:00:00Z');
+
+  it('lists followed pages, stale active ones first, and leaves out journals and pages without a status', () => {
+    const fresh = page({ status: 'active', updated_at: '2026-12-18T12:00:00Z' });
+    const stale = page({ status: 'active', updated_at: '2026-11-30T12:00:00Z' });
+    const held = page({ status: 'on_hold', updated_at: '2026-10-01T00:00:00Z' });
+    const journal = page({ kind: 'journal', status: 'active', updated_at: '2026-10-01T00:00:00Z' });
+    const done = page({ status: 'done' });
+    const none = page();
+    const queue = reviewQueue([fresh, stale, held, journal, done, none], now);
+    expect(queue.map(item => item.page.id)).toEqual([stale.id, fresh.id, held.id]);
+    expect(queue.map(item => [item.idleDays, item.stale])).toEqual([
+      [19, true],
+      [1, false],
+      [79, false],
+    ]);
+  });
+
+  it('counts a page edited a moment ago as zero days and never negative', () => {
+    const future = page({ status: 'active', updated_at: '2026-12-20T00:00:00Z' });
+    expect(reviewQueue([future], now)[0].idleDays).toBe(0);
   });
 });

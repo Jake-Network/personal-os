@@ -4,16 +4,26 @@ export interface MentionTarget {
   id: number;
   label: string;
   icon?: string | null;
+  /** The picker section it is listed under (default: pages). */
+  group?: string;
+  /** Current state in words, shown beside the title in the picker. */
+  detail?: string | null;
 }
 
 /** The caller-supplied hooks the editor's plugins read. They change between renders, so plugins read them late. */
 export interface EditorCallbacks {
   uploadImage?: (file: File) => Promise<{ attachmentId: number }>;
   searchPages?: (query: string) => Promise<MentionTarget[]>;
+  /** Structured records for the '@' picker (goals, tasks, projects...), searched from data the caller already holds. */
+  searchRecords?: (query: string) => MentionTarget[];
   createSubpage?: () => Promise<MentionTarget>;
   onOpenMention?: (target: { table: string; id: number }) => void;
   mentionLabels?: Record<string, string>;
   mentionIcons?: Record<string, string | null | undefined>;
+  /** `${table}:${id}` -> the record's current state (status, progress, due date), drawn after the title. */
+  mentionDetails?: Record<string, string | null | undefined>;
+  /** Tables whose records are all known: a mention of one of them missing from `mentionLabels` no longer exists. */
+  resolvedTables?: ReadonlySet<string>;
 }
 
 export const mentionKey = (table: string, id: number) => `${table}:${id}`;
@@ -42,7 +52,11 @@ export class EditorBridge {
   }
 
   sync(callbacks: EditorCallbacks) {
-    const relabel = callbacks.mentionLabels !== this.callbacks.mentionLabels || callbacks.mentionIcons !== this.callbacks.mentionIcons;
+    const relabel =
+      callbacks.mentionLabels !== this.callbacks.mentionLabels ||
+      callbacks.mentionIcons !== this.callbacks.mentionIcons ||
+      callbacks.mentionDetails !== this.callbacks.mentionDetails ||
+      callbacks.resolvedTables !== this.callbacks.resolvedTables;
     this.callbacks = callbacks;
     if (relabel) this.mentionViews.forEach(refresh => refresh());
   }

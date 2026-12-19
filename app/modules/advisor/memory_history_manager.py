@@ -7,7 +7,9 @@ from datetime import UTC, datetime
 from sqlalchemy import or_, select
 from sqlalchemy.orm import defer
 
+from app.modules.advisor.types import source_scope
 from app.modules.context.history_privacy_manager import history_privacy_manager
+from app.modules.context.types import payload_note_evidence
 from app.modules.database.model import (AdvisorMessage, ContextSnapshot,
     ConversationSummary, HistorySearchIndex, ConversationLink, MemoryRevision, PersonalMemory)
 
@@ -123,6 +125,8 @@ def _replayable(session, message, excluded, options):
         evidence = snapshot.payload.get("document_dependencies", []) + snapshot.payload.get("data", {}).get("search_documents", {}).get("citations", [])
         if evidence and (not options.document_search or any(options.document_ids and e["document_id"] not in options.document_ids for e in evidence)):
             return False, None
+        if payload_note_evidence(snapshot.payload) and not getattr(options, "note_search", False):
+            return False, None
     return True, snapshot
 
 
@@ -219,7 +223,7 @@ def relevant_experiences(session, query, excluded, options, limit=4):
         decisions_query = decisions_query.where(DecisionJournalEntry.decided_at < options.history_until)
     if options.history_decision is not None:
         decisions_query = decisions_query.where(DecisionJournalEntry.id == options.history_decision)
-    document_scope = {"enabled": options.document_search, "document_ids": options.document_ids or []}
+    document_scope = source_scope(options)
     summaries = [r for r in session.scalars(summaries_query.order_by(ConversationSummary.id.desc()).limit(100))
         if source_allowed(session, [{"table": "conversation_summaries", "id": r.id}], excluded, document_scope=document_scope)]
     decisions = [r for r in session.scalars(decisions_query.order_by(DecisionJournalEntry.decided_at.desc(), DecisionJournalEntry.id.desc()).limit(100))

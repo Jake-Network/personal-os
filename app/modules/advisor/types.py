@@ -16,6 +16,8 @@ class AskOptions:
     exclude: frozenset[Category] = frozenset()  # per-request exclusions, on top of saved settings
     document_search: bool = True
     document_ids: tuple[int, ...] | None = None  # None inherits; empty clears pins
+    # Shared notes are searched only when the request turns this on (D5's second consent; off by default).
+    note_search: bool = False
     history_since: datetime | None = None
     history_until: datetime | None = None
     history_company: str | None = None
@@ -26,6 +28,12 @@ class AskOptions:
     allow_data_recording: bool = False
     playbook_ids: tuple[int, ...] = ()  # explicit choice; trigger matching applies only without one
     playbook_slugs: tuple[str, ...] = ()  # `/slug` in the message, or slugs the plan chose
+
+
+def source_scope(options) -> dict:
+    """The request's evidence scope for source_allowed: document search, pinned documents and note search."""
+    return {"enabled": options.document_search, "document_ids": list(options.document_ids or []),
+            "notes_enabled": bool(getattr(options, "note_search", False))}
 
 
 @dataclass

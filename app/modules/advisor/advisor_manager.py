@@ -101,6 +101,7 @@ class AdvisorManager:
         package = self.builder.build(session, route, conversation_id=conversation_id, query=query,
                                      document_search=options.document_search,
                                      document_ids=options.document_ids or (), excluded=excluded,
+                                     note_search=options.note_search,
                                      inherited_citations=inherited.citations,
                                      inherited_dependencies=inherited.dependencies,
                                      inherited_categories=inherited.categories,

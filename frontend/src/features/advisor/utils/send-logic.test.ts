@@ -48,6 +48,10 @@ describe('advisor send logic', () => {
     expect(documentOptionsOf(fresh).allow_data_recording).toBe(false);
     expect(documentOptionsOf({ ...fresh, allowDataRecording: true }).allow_data_recording).toBe(true);
     expect(initialDraft(13, null).allowDataRecording).toBe(false);
+    // Note search is a per-question consent: every new draft starts with it off.
+    expect(documentOptionsOf(fresh).note_search).toBe(false);
+    expect(documentOptionsOf({ ...fresh, noteSearch: true }).note_search).toBe(true);
+    expect(initialDraft(null, '3').noteSearch).toBe(false);
     const previous = { conversationId: 12, body: { message: '오늘 10km 뛰었어', request_id: 'old', allow_data_recording: false } as RunCreate };
     expect(planRunRequest(previous, { ...previous.body, request_id: 'new', allow_data_recording: true } as RunCreate, 12)).toEqual({ action: 'reconcile' });
   });

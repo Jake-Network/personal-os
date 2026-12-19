@@ -1,7 +1,8 @@
-"""D5 phase 1: page content never reaches a model payload; no advisor path can read pages yet.
+"""D5: a page that is not shared never reaches a model payload, whatever the request asks.
 
-When phase 2 connects pages to the advisor (sharing flag, notes_scope, search_notes), the structural
-guards here fail on purpose and must be replaced by the per-path payload tests that phase requires.
+Phase 2 connected shared pages through one gateway, app.modules.pages.notes_search (per-path payload tests are in
+test_pages_sharing.py). The structural guards here pin that gateway: model-facing code may import only notes_search,
+and only from the files listed in NOTES_GATEWAY_USERS.
 """
 import ast
 import re
@@ -15,14 +16,17 @@ from app.enums.context_category import ALL_CATEGORIES
 from app.modules.advisor.advisor_manager import advisor_manager
 from app.modules.advisor.types import AskOptions
 from app.modules.context import record_privacy
-from app.modules.database.model import Page, PageAttachment, PageBlock, PageLink, PageRevision, PageWriteReceipt
+from app.modules.database.model import (
+    Page, PageAttachment, PageBlock, PageChunk, PageLink, PageRevision, PageWriteReceipt,
+)
 from app.modules.pages import page_manager
 from app.modules.personal_data.personal_data_manager import RESOURCES
 from app.schema.page_schema import PageCreate, PagePatch
 
 MARKERS = ("PGMARK-TITLE-7Q2", "PGMARK-BODY-9X4", "PGMARK-TAG-3K8", "PGMARK-JOURNAL-5Z1", "PGMARK-OLD-2W6")
-PAGE_TABLES = {"pages", "page_revisions", "page_attachments", "page_write_receipts", "page_blocks", "page_links"}
-PAGE_CLASSES = {"Page", "PageRevision", "PageAttachment", "PageWriteReceipt", "PageBlock", "PageLink"}
+PAGE_TABLES = {"pages", "page_revisions", "page_attachments", "page_write_receipts", "page_blocks", "page_links",
+               "page_chunks"}
+PAGE_CLASSES = {"Page", "PageRevision", "PageAttachment", "PageWriteReceipt", "PageBlock", "PageLink", "PageChunk"}
 PAGE_NAMES = PAGE_CLASSES | {"page", "pages", "page_manager"}
 ROOT = Path(__file__).resolve().parents[1]
 # Every module that can assemble, route or send model input, or run model-calling jobs.
@@ -70,7 +74,9 @@ QUESTIONS = [
 def test_page_content_never_reaches_model_requests(session, seeded, fake_provider):
     seed_pages(session)
     conversation = advisor_manager.create_conversation(session, "노트 상담")
-    options = AskOptions(categories=frozenset(ALL_CATEGORIES), document_search=True, allow_data_recording=True)
+    # Note search on: these pages are not shared, so the switch alone must not send them.
+    options = AskOptions(categories=frozenset(ALL_CATEGORIES), document_search=True, allow_data_recording=True,
+                         note_search=True)
 
     async def collect(query):
         return [event async for event in advisor_manager.ask(session, conversation, query, options)]
@@ -100,7 +106,7 @@ def test_context_preview_has_no_page_content(session, seeded, fake_provider, mon
 
     # The preview builds the exact request a consultation would send; inspect that request.
     monkeypatch.setattr(module, "build_request", capture)
-    options = AskOptions(categories=frozenset(ALL_CATEGORIES), document_search=True)
+    options = AskOptions(categories=frozenset(ALL_CATEGORIES), document_search=True, note_search=True)
     for question in QUESTIONS:
         preview = advisor_manager.preview(session, question, None, options)
         assert_no_marker(serialised(preview))
@@ -115,7 +121,7 @@ def test_pages_are_outside_every_advisor_data_path():
     # Data commands (CRUD the model may request) only reach RESOURCES.
     assert not {r.handler.model.__tablename__ for r in RESOURCES.values()} & PAGE_TABLES
     assert not {name.replace("-", "_") for name in RESOURCES} & PAGE_TABLES
-    # Phase 2 adds pages to record_privacy only together with the sharing gate.
+    # Page sharing is the page's own flag; the record block list (and its tool gating) never covers pages.
     assert not record_privacy.TABLES & PAGE_TABLES
     assert not set().union(*record_privacy.TOOL_TABLES.values()) & PAGE_TABLES
 
@@ -136,12 +142,23 @@ def test_page_links_neither_block_nor_reveal_advisor_deletes(session):
 
 
 ALLOWED = {"app/modules/pages/page_manager.py", "app/modules/pages/__init__.py", "app/router/page_router.py",
-           "app/modules/pages/content.py", "app/modules/pages/markdown.py",
+           "app/modules/pages/content.py", "app/modules/pages/markdown.py", "app/modules/pages/notes_search.py",
+           "app/modules/pages/indexer.py",
            "app/schema/page_schema.py", "app/modules/database/model/page.py",
            "app/modules/database/model/__init__.py", "app/main.py"}
 SQL_TABLE = re.compile(r"\b(?:FROM|JOIN|INTO|UPDATE|TABLE)\s+\"?(?:pages|page_revisions|page_attachments|page_write_receipts"
-                       r"|page_blocks|page_links)\b",
+                       r"|page_blocks|page_links|page_chunks)\b",
                        re.IGNORECASE)
+
+
+# The only model-facing files that may reach pages, and only through `from app.modules.pages import notes_search`.
+NOTES_GATEWAY_USERS = {"app/modules/context/context_builder_manager.py", "app/modules/context/source_policy.py",
+                       "app/modules/advisor/proposal_manager.py"}
+
+
+def _gateway_import(relative, node):
+    return relative in NOTES_GATEWAY_USERS and node.module == "app.modules.pages" and \
+        {alias.name for alias in node.names} == {"notes_search"}
 
 
 def test_only_the_pages_feature_touches_page_code():
@@ -156,6 +173,8 @@ def test_only_the_pages_feature_touches_page_code():
         for node in ast.walk(ast.parse(source)):
             if isinstance(node, ast.ImportFrom) and node.module:
                 names = {alias.name for alias in node.names}
+                if _gateway_import(relative, node):
+                    continue
                 if node.module.startswith("app.modules.pages") or node.module.endswith("model.page") or \
                         (node.module.startswith("app.modules") and names & (page_classes | {"pages", "page_manager", "page"})):
                     offenders.append(f"{relative}: import {node.module} {sorted(names)}")
@@ -178,6 +197,8 @@ def test_no_model_facing_module_imports_pages():
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom) and node.module:
+                    if _gateway_import(str(path.relative_to(ROOT)), node):
+                        continue
                     if node.module.startswith("app.modules.pages") or node.module == "app.modules.database.model.page":
                         offenders.append(f"{path.relative_to(ROOT)}: {node.module}")
                     elif node.module.startswith("app.modules.database.model") and \
@@ -193,4 +214,14 @@ def test_no_model_facing_module_imports_pages():
     assert offenders == []
     # The ORM classes are what a reader would need; keep the guard honest about their names.
     assert {Page.__tablename__, PageRevision.__tablename__, PageAttachment.__tablename__,
-            PageWriteReceipt.__tablename__, PageBlock.__tablename__, PageLink.__tablename__} == PAGE_TABLES
+            PageWriteReceipt.__tablename__, PageBlock.__tablename__, PageLink.__tablename__,
+            PageChunk.__tablename__} == PAGE_TABLES
+
+
+def test_the_gateway_users_actually_use_only_notes_search():
+    """The allowlist must not be wider than the code: each listed file imports the gateway and nothing else of pages."""
+    for relative in NOTES_GATEWAY_USERS:
+        tree = ast.parse((ROOT / relative).read_text(encoding="utf-8"))
+        imports = [node for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module
+                   and node.module.startswith("app.modules.pages")]
+        assert imports and all(_gateway_import(relative, node) for node in imports), relative

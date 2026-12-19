@@ -7,6 +7,8 @@ export interface DraftOptions {
   documentSearch: boolean;
   /** null = search by topic (and inherit the previous turn's documents); [] = explicitly cleared. */
   documentIds: number[] | null;
+  /** Search the notes shared for consultation (off unless turned on; never inherited by a new draft). */
+  noteSearch: boolean;
   webSearch: boolean;
   webQuery: string;
   allowDataRecording: boolean;
@@ -24,6 +26,7 @@ export function initialDraft(conversationId: number | null, documentParam: strin
   return {
     documentSearch: true,
     documentIds: conversationId === null && Number.isSafeInteger(id) && id > 0 ? [id] : null,
+    noteSearch: false,
     webSearch: false,
     webQuery: '',
     allowDataRecording: false,
@@ -39,6 +42,7 @@ export function documentOptionsOf(d: DraftOptions) {
   return {
     document_search: d.documentSearch,
     document_ids: d.documentIds,
+    note_search: d.noteSearch,
     history_company: d.historyCompany || null,
     history_project: d.historyProject ? Number(d.historyProject) : null,
     history_decision: d.historyDecision ? Number(d.historyDecision) : null,

@@ -4,7 +4,7 @@ import json
 import re
 from datetime import UTC, date, datetime
 
-ALLOWED_ACTIONS = {"create_task", "calendar_update", "goal_update"}
+ALLOWED_ACTIONS = {"create_task", "calendar_update", "goal_update", "note_append"}
 MEMORY_KINDS = {"profile", "preference", "constraint", "priority"}
 BLOCK_RE = re.compile(r"```(proposal|memory)\s*\n(.*?)\n```", re.DOTALL)
 

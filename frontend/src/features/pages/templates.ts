@@ -1,6 +1,17 @@
 import { type JSONContent } from '@tiptap/core';
 
 import { type PageCreateKind } from '@/api-client/model';
+import { addDays, compareKeys } from '@/lib/utils/zoned';
+
+import { type LiveRecord, type RecordTable } from './record-links';
+
+/** What a template with live sections is filled from when the page is created. */
+export interface TemplateContext {
+  records: LiveRecord[];
+  today: string;
+  /** Tables that could not be read: the template says so instead of an empty list. */
+  failed: RecordTable[];
+}
 
 export interface PageTemplate {
   id: string;
@@ -11,7 +22,9 @@ export interface PageTemplate {
   kind: PageCreateKind;
   title?: string;
   status?: 'active' | 'on_hold' | 'done' | null;
-  content: () => JSONContent;
+  /** Record lists the template lists as live mentions; read once when the page is created. */
+  liveRecords?: RecordTable[];
+  content: (context?: TemplateContext) => JSONContent;
 }
 
 const text = (value: string): JSONContent => ({ type: 'text', text: value });
@@ -59,6 +72,35 @@ export const fieldTable = (...labels: string[]): JSONContent => ({
 });
 export const doc = (...blocks: JSONContent[]): JSONContent => ({ type: 'doc', content: blocks });
 
+/** A live mention of a record: the editor shows its current title and state, the body keeps only the reference. */
+export const mention = (record: Pick<LiveRecord, 'table' | 'id' | 'title'>): JSONContent => ({
+  type: 'recordMention',
+  attrs: { table: record.table, id: record.id, label: record.title },
+});
+
+/**
+ * One bullet per record, or a note saying there were none or that they could not be read. Never an empty list that
+ * would look like "nothing in progress" when the records were simply not loaded.
+ */
+export function liveList(records: LiveRecord[], failed: boolean, empty: string, what: string): JSONContent[] {
+  if (failed) return [callout('warning', `${what}을(를) 불러오지 못해 목록을 넣지 못했습니다. @를 입력해 직접 연결하세요.`)];
+  if (!records.length) return [callout('note', empty)];
+  return [{ type: 'bulletList', content: records.map(record => ({ type: 'listItem', content: [p(mention(record), ' ')] })) }];
+}
+
+/** Open goals and projects, for the weekly review. */
+export function inProgress(context: TemplateContext): LiveRecord[] {
+  return context.records.filter(r => (r.table === 'goals' || r.table === 'career_records') && !r.closed);
+}
+
+/** Open tasks due by tomorrow (overdue first), for the daily plan. */
+export function dueSoon(context: TemplateContext): LiveRecord[] {
+  const limit = addDays(context.today, 1);
+  return context.records
+    .filter(r => r.table === 'tasks' && !r.closed && r.due && compareKeys(r.due, limit) <= 0)
+    .sort((a, b) => compareKeys(a.due!, b.due!) || a.title.localeCompare(b.title, 'ko'));
+}
+
 export const BLANK_TEMPLATE: PageTemplate = {
   id: 'blank',
   label: '빈 페이지',
@@ -68,7 +110,7 @@ export const BLANK_TEMPLATE: PageTemplate = {
   content: () => doc(),
 };
 
-/** Built-in templates. Live cards for goals or projects come in a later phase; these are plain blocks. */
+/** Built-in templates. The weekly review and daily plan start with live mentions of the records in play that day. */
 export const PAGE_TEMPLATES: PageTemplate[] = [
   BLANK_TEMPLATE,
   {
@@ -104,11 +146,33 @@ export const PAGE_TEMPLATES: PageTemplate[] = [
   {
     id: 'weekly-review',
     label: '주간 회고',
-    description: '잘된 것, 아쉬운 것, 다음 주에 할 것',
+    description: '진행 중인 목표·프로젝트를 보며 잘된 것, 아쉬운 것, 다음 주에 할 것',
     icon: '🔁',
     kind: 'review',
     title: '주간 회고',
-    content: () => doc(h(2, '이번 주 잘된 것'), bullets(''), h(2, '아쉬운 것'), bullets(''), h(2, '배운 것'), p(), h(2, '다음 주에 할 것'), todo('')),
+    liveRecords: ['goals', 'career_records'],
+    content: context =>
+      doc(
+        ...(context
+          ? [
+              h(2, '진행 중인 목표와 프로젝트'),
+              ...liveList(
+                inProgress(context),
+                context.failed.includes('goals') || context.failed.includes('career_records'),
+                '진행 중인 목표나 프로젝트가 없습니다. @를 입력해 연결할 수 있습니다.',
+                '목표·프로젝트',
+              ),
+            ]
+          : []),
+        h(2, '이번 주 잘된 것'),
+        bullets(''),
+        h(2, '아쉬운 것'),
+        bullets(''),
+        h(2, '배운 것'),
+        p(),
+        h(2, '다음 주에 할 것'),
+        todo(''),
+      ),
   },
   {
     id: 'decision',
@@ -133,12 +197,16 @@ export const PAGE_TEMPLATES: PageTemplate[] = [
   {
     id: 'daily-plan',
     label: '일일 계획',
-    description: '오늘의 우선순위, 할 일, 하루 마무리',
+    description: '마감이 다가온 할 일, 오늘의 우선순위, 하루 마무리',
     icon: '☀️',
     kind: 'note',
     title: '일일 계획',
-    content: () =>
+    liveRecords: ['tasks'],
+    content: context =>
       doc(
+        ...(context
+          ? [h(2, '마감이 다가온 할 일'), ...liveList(dueSoon(context), context.failed.includes('tasks'), '내일까지 마감인 할 일이 없습니다.', '할 일')]
+          : []),
         h(2, '오늘의 우선순위'),
         numbered('', '', ''),
         h(2, '할 일'),

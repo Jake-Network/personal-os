@@ -104,7 +104,8 @@ def invalidate_deleted_source(session, table, record_id):
     # each reference keep tainting them (source_policy.deleted_procedure).
     if table in {"playbooks", "playbook_revisions"}:
         return
-    if table not in TABLES and table != "advisor_conversations":
+    # Pages are not in TABLES (their sharing is the page's own flag, not this block list) but are evidence.
+    if table not in TABLES and table not in {"advisor_conversations", "pages"}:
         return
     from app.modules.playbooks.playbook_manager import purge_sources
     purge_sources(session, identities)

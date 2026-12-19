@@ -3,9 +3,10 @@
 import { useState } from 'react';
 
 import { useQuery } from '@tanstack/react-query';
-import { ChevronDown, FileText, Globe, History, Microscope, MoreHorizontal, SendHorizontal, ShieldCheck } from 'lucide-react';
+import { ChevronDown, FileText, Globe, History, Microscope, MoreHorizontal, NotebookPen, SendHorizontal, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 
+import { useGetPageTree } from '@/api-client/generated/pages/pages';
 import { useListPlaybooks } from '@/api-client/generated/playbooks/playbooks';
 import type { Category } from '@/api-client/model';
 import { Alert } from '@/components/ui/alert';
@@ -77,6 +78,40 @@ export function ShareSummary({ send, privacyBlocked }: { send: AdvisorSend; priv
           })}
         <Link href='/settings/privacy' className='text-xs text-primary hover:underline'>
           기본 공유 설정
+        </Link>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** Note search for this question: only pages the user shared for consultation, and only while this is on. */
+function NoteSearchToggle({ send }: { send: AdvisorSend }) {
+  const { draft, updateDraft, busy } = send;
+  const tree = useGetPageTree();
+  const shared = (tree.data ?? []).filter(page => page.sharing_enabled).length;
+  return (
+    <Popover>
+      <PopoverTrigger className={cn(toolClass, draft.noteSearch && toolOn)} disabled={busy} aria-label={`노트 검색 ${draft.noteSearch ? '켜짐' : '꺼짐'}`}>
+        <NotebookPen />
+        {draft.noteSearch ? '노트 검색' : '노트 안 씀'}
+      </PopoverTrigger>
+      <PopoverContent className='flex flex-col gap-2'>
+        <div className='flex items-center gap-2'>
+          <Switch id='note-search' checked={draft.noteSearch} onCheckedChange={v => updateDraft({ noteSearch: v })} />
+          <Label htmlFor='note-search' className='flex-1'>
+            공유한 노트에서 근거 찾기
+          </Label>
+        </div>
+        <p className='text-xs text-faint'>
+          노트 속성에서 상담 공유를 켠 페이지만 검색합니다. 이 질문에만 적용되며, 끄면 노트를 근거로 쓴 이전 답변도 다시 보내지 않습니다.
+        </p>
+        {tree.error ? (
+          <p className='text-xs text-destructive'>노트 목록을 불러오지 못했습니다.</p>
+        ) : tree.isSuccess ? (
+          <p className='text-xs text-muted-foreground'>{shared ? `상담에 공유한 노트 ${shared}개` : '상담에 공유한 노트가 없습니다.'}</p>
+        ) : null}
+        <Link href='/reflect/notes' className='text-xs text-primary hover:underline'>
+          노트·일기
         </Link>
       </PopoverContent>
     </Popover>
@@ -330,6 +365,7 @@ export function Composer({
               <>
                 <ShareSummary send={send} privacyBlocked={privacyBlocked} />
                 <DocumentPicker send={send} />
+                <NoteSearchToggle send={send} />
                 <HistoryScope send={send} />
                 <Popover>
                   <PopoverTrigger className={toolClass} disabled={busy}>

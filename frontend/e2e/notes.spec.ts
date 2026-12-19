@@ -204,3 +204,116 @@ test('drag a page into another page in the tree', async ({ page }) => {
     .poll(async () => (await api<PageRow & { parent_id: number | null }>(page, 'GET', `/api/pages/${child.id}`)).parent_id)
     .toBe(parent.id);
 });
+
+test('live record mentions, notes about a record, the review list and the task board', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/reflect/notes');
+  const suffix = Math.random().toString(36).slice(2, 7);
+  const goal = await api<{ id: number }>(page, 'POST', '/api/data/goals', { title: `E2E목표${suffix}`, category: 'personal', target_value: '10', current_value: '3', unit: '권' });
+  const task = await api<{ id: number }>(page, 'POST', '/api/data/tasks', { title: `E2E연결할일${suffix}` });
+
+  // The weekly review starts with the open goals as live mentions: current title and state, not a copy.
+  await page.getByRole('button', { name: /주간 회고/ }).first().click();
+  await expect(page).toHaveURL(/\/reflect\/notes\/\d+$/);
+  const reviewUrl = page.url();
+  const goalChip = editor(page).locator(`.record-mention[data-table="goals"][data-id="${goal.id}"]`);
+  await expect(goalChip).toContainText(`E2E목표${suffix}`);
+  await expect(goalChip).toContainText('진행 중 · 3 / 10 권');
+
+  // '@' offers records next to pages; the chosen task is linked as a mention.
+  await editor(page).locator('h2').first().click();
+  await page.keyboard.press('End');
+  const saved = savedPatch(page);
+  await page.keyboard.type(` @E2E연결할일${suffix}`);
+  await expect(page.getByRole('listbox').getByRole('option', { name: `E2E연결할일${suffix}` })).toBeVisible();
+  await page.keyboard.press('Enter');
+  await saved;
+  await expect(editor(page).locator(`.record-mention[data-table="tasks"][data-id="${task.id}"]`)).toContainText('할 일');
+
+  // The goal's sheet lists the notes about it and starts a new one linked by property.
+  await page.goto(`/plan/goals?record=${goal.id}`);
+  const related = page.getByRole('region', { name: '관련 기록' });
+  await expect(related.getByRole('link', { name: /주간 회고/ })).toBeVisible();
+  await related.getByRole('button', { name: '노트 쓰기' }).click();
+  await expect(page).toHaveURL(/\/reflect\/notes\/\d+$/);
+  await expect(page.getByLabel('페이지 제목')).toHaveValue(`E2E목표${suffix}`);
+  await expect(page.getByLabel('목표', { exact: true })).toHaveValue(String(goal.id));
+  await page.goto(`/plan/tasks?record=${task.id}`);
+  await expect(page.getByRole('region', { name: '관련 기록' }).getByRole('link', { name: /주간 회고/ })).toBeVisible();
+
+  // Pages still being followed show on the review list with the linked goal's current state.
+  await api(page, 'POST', '/api/pages', { request_id: rid(), title: `E2E점검${suffix}`, kind: 'project_log', status: 'active', goal_id: goal.id });
+  await page.goto('/reflect/notes');
+  const queue = page.locator('section').filter({ has: page.getByRole('heading', { name: /점검할 기록/ }) });
+  const row = queue.getByRole('link', { name: new RegExp(`E2E점검${suffix}`) });
+  await expect(row).toContainText(`목표 · E2E목표${suffix}`);
+  await expect(row).toContainText('오늘 수정');
+
+  // The task board moves a card between status columns.
+  await page.goto('/plan/tasks');
+  await page.getByRole('group', { name: '보기 방식' }).getByRole('button', { name: '보드' }).click();
+  const card = page.getByRole('group', { name: /^할 일 \d+개$/ }).locator('div', { hasText: `E2E연결할일${suffix}` }).first();
+  await card.hover();
+  await card.getByRole('button', { name: `E2E연결할일${suffix} 상태 바꾸기` }).click();
+  await page.getByRole('menuitem', { name: '진행 중' }).click();
+  await expect(page.getByRole('group', { name: /^진행 중 \d+개$/ })).toContainText(`E2E연결할일${suffix}`);
+
+  // A deleted record is shown as gone, not under its old title as if it still existed.
+  await api(page, 'DELETE', `/api/data/goals/${goal.id}`);
+  await page.goto(reviewUrl);
+  await expect(goalChip).toHaveClass(/is-missing/);
+  await expect(goalChip).toContainText('찾을 수 없음');
+
+  // Leave the shared database as the later specs expect it (no extra open work on the home screen).
+  await api(page, 'DELETE', `/api/data/tasks/${task.id}`);
+});
+
+test('a page shared for consultation is sent only when note search is on, and purge can remove its evidence', async ({ page }) => {
+  await signIn(page);
+  const marker = `E2E공유노트${Math.random().toString(36).slice(2, 7)}`;
+  const created = await api<PageRow>(page, 'POST', '/api/pages', { request_id: rid(), title: 'E2E 공유 노트', content: doc(`이직 준비 메모 ${marker}`) });
+  type Preview = { note_citations?: { page_id: number; text: string }[] };
+  const preview = (noteSearch: boolean) =>
+    api<Preview>(page, 'POST', '/api/advisor/context/preview', { message: `이직 준비 ${marker}`, note_search: noteSearch });
+
+  // Not shared yet: even with note search on, nothing of the page is in what would be sent.
+  expect(JSON.stringify(await preview(true))).not.toContain(marker);
+
+  // Share it from the page's properties and give it a topic.
+  await page.goto(`/reflect/notes/${created.id}`);
+  await page.getByRole('button', { name: '속성 추가' }).click();
+  let saved = savedPatch(page);
+  await page.getByRole('switch', { name: '상담에 공유' }).click();
+  await saved;
+  await expect(page.getByTitle('노트 검색을 켠 상담 질문에서 근거로 쓸 수 있습니다')).toBeVisible();
+  saved = savedPatch(page);
+  await page.getByRole('group', { name: '주제' }).getByRole('button', { name: '커리어' }).click();
+  await saved;
+
+  // Once indexed, note search finds it; without note search it stays out.
+  await expect(async () => {
+    const shown = await preview(true);
+    expect(shown.note_citations?.map(c => c.page_id)).toEqual([created.id]);
+    expect(shown.note_citations?.[0].text).toContain(marker);
+  }).toPass({ timeout: 30_000 });
+  expect(JSON.stringify(await preview(false))).not.toContain(marker);
+
+  // The composer offers the switch per question.
+  await page.goto('/advisor');
+  await page.getByRole('button', { name: '노트 검색 꺼짐' }).click();
+  await page.getByRole('switch', { name: '공유한 노트에서 근거 찾기' }).click();
+  await expect(page.getByRole('button', { name: '노트 검색 켜짐' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // Trash, then purge with the evidence option: it is gone from note search.
+  await api(page, 'POST', `/api/pages/${created.id}/trash`);
+  expect(JSON.stringify(await preview(true))).not.toContain(marker);
+  await page.goto(`/reflect/notes/${created.id}`);
+  await page.getByRole('button', { name: '영구 삭제' }).click();
+  const dialog = page.getByRole('alertdialog');
+  await dialog.getByRole('checkbox').click();
+  const purged = page.waitForResponse(r => r.request().method() === 'DELETE' && r.url().includes(`/api/pages/${created.id}?purge_evidence=true`));
+  await dialog.getByRole('button', { name: '영구 삭제' }).click();
+  expect((await purged).status()).toBe(204);
+  await expect(page).toHaveURL(/\/reflect\/notes$/);
+});

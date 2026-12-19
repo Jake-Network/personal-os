@@ -22,6 +22,8 @@ export interface MenuView<T> {
   sections: { title?: string; entries: MenuEntry<T>[] }[];
   /** Shown instead of the list when there is nothing to pick (no match, loading, failure). */
   message?: string;
+  /** Shown above the list when there are entries but part of the search failed. */
+  notice?: string;
 }
 
 export interface MenuConfig<I, T> {
@@ -69,10 +71,10 @@ export function suggestionMenu<I, T>(config: MenuConfig<I, T>) {
       entries = view.sections.flatMap(section => section.entries);
       options = [];
       selected = Math.min(selected, Math.max(entries.length - 1, 0));
-      if (!entries.length) {
+      if (!entries.length || view.notice) {
         const message = document.createElement('div');
         message.className = 'note-menu-message';
-        message.textContent = view.message ?? '';
+        message.textContent = (entries.length ? view.notice : view.message) ?? '';
         element.appendChild(message);
       }
       view.sections.forEach((section, sectionIndex) => {

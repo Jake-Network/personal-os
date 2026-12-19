@@ -19,8 +19,9 @@ def build_request(model: str, history: HistoryDecision, package: ContextPackage,
                   excluded: frozenset[Category], *, structured_output: bool = False, style: str = "") -> LLMRequest:
     """The only place an outbound request is assembled; it re-checks the privacy policy on every part."""
     leaked = excluded & {Category(c) for c in [*package.categories,
-                                               *package.payload.get("document_categories", [])]}
-    if leaked:  # a builder bug must fail closed, never send
+                                               *package.payload.get("document_categories", []),
+                                               *package.payload.get("note_categories", [])]}
+    if leaked or (excluded and package.payload.get("note_topics_unknown")):  # a builder bug must fail closed, never send
         raise AdvisorError("context package contains an excluded category", provider_code="privacy_violation")
     notes = []
     if history.withheld_ids:

@@ -72,6 +72,11 @@ def read_tools(assembler):
         return {'data': package.payload.get('data', {}).get('search_documents', {}),
                 'snapshot_id': package.snapshot_id, 'data_quality_flags': package.data_quality_flags}
 
+    async def notes(query):
+        _, package = await assembler.assemble(query)
+        return {'data': package.payload.get('data', {}).get('search_notes', {}),
+                'snapshot_id': package.snapshot_id, 'data_quality_flags': package.data_quality_flags}
+
     async def history(query):
         _, package = await assembler.assemble(query)
         return {'data': {'messages': assembler.last_history,
@@ -99,6 +104,11 @@ def read_tools(assembler):
         description='이전 상담을 검색해 상담별 질문·답변 발췌를 반환. 당시 기록이며 현재 사실로 재사용하지 않음', args_schema=ReadInput)
     registry['search_documents'] = StructuredTool.from_function(coroutine=documents, name='search_documents',
         description='현재 공유 범위에서 문서를 검색하고 버전·발췌·인용 출처를 반환', args_schema=ReadInput)
+    if getattr(getattr(assembler, 'options', None), 'note_search', False):
+        # Offered only when the user turned note search on for this request; the result is the assembled package.
+        registry['search_notes'] = StructuredTool.from_function(coroutine=notes, name='search_notes',
+            description='사용자가 상담 공유를 허용한 노트·일기를 검색해 고정된 수정본의 발췌와 인용 출처를 반환',
+            args_schema=ReadInput)
     registry['search_history'] = StructuredTool.from_function(coroutine=history, name='search_history',
         description='공유 가능한 과거 대화·요약·결정을 검색. 당시 정보이며 현재 사실로 재사용하지 않음', args_schema=ReadInput)
     return registry

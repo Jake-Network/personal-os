@@ -1,4 +1,4 @@
-"""Pages: local notes and journals. Phase 1 exposes them to this app only, never to the advisor."""
+"""Pages: local notes and journals. A page reaches the advisor only when shared and searched (notes_search)."""
 from datetime import date
 from urllib.parse import quote
 
@@ -141,8 +141,10 @@ def restore_page(page_id: int, session: Session = Depends(get_session)):
 
 
 @router.delete("/{page_id}", status_code=204)
-def purge_page(page_id: int, session: Session = Depends(get_session)):
-    _call(manager.purge, session, page_id)
+def purge_page(page_id: int, purge_evidence: bool = Query(False), session: Session = Depends(get_session)):
+    """Permanently delete a trashed page. Answers that cited it are never resent; with purge_evidence their captured
+    context (snapshots, run copies) is deleted too, as for documents."""
+    _call(manager.purge, session, page_id, purge_evidence=purge_evidence)
 
 
 @router.get("/{page_id}/revisions", response_model=list[PageRevisionSummary])

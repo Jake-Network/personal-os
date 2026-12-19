@@ -5,7 +5,7 @@ from app.modules.advisor.history import replay_safe_messages
 from app.modules.advisor.memory_history_manager import (
     index_history, memory_history_manager, relevant_experiences, relevant_history,
 )
-from app.modules.advisor.types import PreparedHistory
+from app.modules.advisor.types import PreparedHistory, source_scope
 from app.modules.context.history_privacy_manager import history_privacy_manager
 from app.modules.context.source_policy import source_allowed
 from app.modules.context.types import payload_evidence
@@ -73,7 +73,7 @@ class HistoryService:
             ConversationSummary.last_message_id == overflow['last_message_id'],
             ConversationSummary.generator.in_(['graph_summary_v1', 'runtime_extract_v1']))
             .order_by(ConversationSummary.id.desc()))
-        scope = {'enabled': options.document_search, 'document_ids': options.document_ids or []}
+        scope = source_scope(options)
         for summary in summaries:
             ids = {ref['id'] for ref in summary.source_references if ref.get('table') == 'advisor_messages'}
             if ids == expected and source_allowed(session,

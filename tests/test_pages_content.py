@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
-from app.modules.database.model import Goal, Page, PageAttachment, PageBlock, PageLink, PageRevision
+from app.modules.database.model import CareerRecord, Goal, Page, PageAttachment, PageBlock, PageLink, PageRevision, Task
 from app.modules.pages import content as page_content
 from app.modules.pages.markdown import page_markdown, to_markdown
 
@@ -245,6 +245,32 @@ def test_record_references_join_mentions_and_property_links(client, session):
     assert {r["page"]["id"] for r in rows} == {by_property["id"], by_mention["id"]}
     assert next(r for r in rows if r["page"]["id"] == by_mention["id"])["context"] == "합성 목표"
     assert client.get("/api/pages/references", params={"table": "Goals", "id": 1}).status_code == 422
+
+
+def test_live_template_bodies_link_every_listed_record(client, session):
+    """The weekly review and daily plan templates list records as mentions inside bullets; each becomes a reference,
+    the export keeps only label and reference, and a trashed page stops listing as a reference."""
+    goal = Goal(title="합성 목표", category="personal")
+    task = Task(title="합성 할 일")
+    project = CareerRecord(kind="project", title="합성 프로젝트")
+    session.add_all([goal, task, project])
+    session.commit()
+    items = [mention("goals", goal.id, "합성 목표"), mention("tasks", task.id, "합성 할 일"),
+             mention("career_records", project.id, "합성 프로젝트")]
+    body = doc({"type": "bulletList", "content": [
+        {"type": "listItem", "content": [para(item, text(" "))]} for item in items]})
+    review = new(client, title="주간 회고", kind="review", content=body)
+    for table, record_id in (("goals", goal.id), ("tasks", task.id), ("career_records", project.id)):
+        rows = client.get("/api/pages/references", params={"table": table, "id": record_id}).json()
+        assert [r["page"]["id"] for r in rows] == [review["id"]]
+    exported = client.get(f"/api/pages/{review['id']}/export").text
+    assert f"[합성 할 일](pos://tasks/{task.id})" in exported
+    # A note about a project linked by property (the "노트 쓰기" button) is found the same way.
+    about = new(client, title="합성 프로젝트", kind="project_log", status="active", project_id=project.id)
+    rows = client.get("/api/pages/references", params={"table": "career_records", "id": project.id}).json()
+    assert {r["page"]["id"] for r in rows} == {review["id"], about["id"]}
+    client.post(f"/api/pages/{review['id']}/trash")
+    assert client.get("/api/pages/references", params={"table": "tasks", "id": task.id}).json() == []
 
 
 # ---- favorites, duplicate, export --------------------------------------------------------------------

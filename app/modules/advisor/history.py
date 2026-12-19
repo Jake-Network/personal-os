@@ -4,7 +4,7 @@ import re
 
 from app.enums.context_category import Category
 from app.modules.advisor.types import AskOptions, InheritedEvidence, PreparedHistory
-from app.modules.context.types import payload_evidence
+from app.modules.context.types import payload_evidence, payload_note_evidence
 from app.modules.database.model import AdvisorMessage, ContextSnapshot
 
 DOCUMENT_REFERENCE_PATTERN = re.compile(r"\[(document_chunks:\d+)\]")
@@ -28,7 +28,12 @@ def replay_safe_messages(history: list[AdvisorMessage], snapshots: dict[str, Con
         if snapshot.payload.get("history_provenance_unknown") and (excluded or not options.document_search or options.document_ids):
             continue
         if (set(snapshot.context_categories) | set(snapshot.payload.get("history_categories", []))
-                | set(snapshot.payload.get("document_categories", []))).intersection(str(c) for c in excluded):
+                | set(snapshot.payload.get("document_categories", []))
+                | set(snapshot.payload.get("note_categories", []))).intersection(str(c) for c in excluded):
+            continue
+        # A turn that cited shared notes is replayed only into requests that search notes too.
+        if payload_note_evidence(snapshot.payload) and (not getattr(options, "note_search", False)
+                                                         or (excluded and snapshot.payload.get("note_topics_unknown"))):
             continue
         evidence = payload_evidence(snapshot.payload)
         if evidence and not options.document_search:

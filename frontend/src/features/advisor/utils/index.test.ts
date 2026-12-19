@@ -57,6 +57,14 @@ describe('snapshotToInspector document evidence', () => {
   it('handles legacy snapshots and snapshots with purged evidence', () => {
     const snapshot = { payload: { data: {} } } as unknown as SnapshotResponse;
     expect(snapshotToInspector(snapshot).document_citations).toEqual([]);
+    expect(snapshotToInspector(snapshot).note_citations).toEqual([]);
+  });
+
+  it('shows the note excerpt the answer was given, not the page as it is now', () => {
+    const citation = { ref: 'page_chunks:4', page_id: 2, revision_id: 9, chunk_id: 4, title: '이직 고민', kind: 'note',
+      record_date: null, section: null, text: '당시 노트 내용', as_of: '2026-12-01T00:00:00Z' };
+    const snapshot = { payload: { data: { search_notes: { citations: [citation] } } } } as unknown as SnapshotResponse;
+    expect(snapshotToInspector(snapshot).note_citations).toEqual([citation]);
   });
 });
 
@@ -102,6 +110,7 @@ describe('sameRunIntent', () => {
     { categories: ['career'] },
     { document_ids: [3] },
     { document_search: false },
+    { note_search: true },
     { depth: 'deep' },
     { web_search: true, web_query: '공개 정보' },
     { history_company: '회사' },

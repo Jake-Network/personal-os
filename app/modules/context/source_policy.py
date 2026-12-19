@@ -54,7 +54,9 @@ def source_allowed(session: Session, refs: list[dict], excluded=frozenset(), see
             if not source_allowed(session, [{"table": "context_snapshots", "id": value}
                     for value in derived_ids], excluded, seen, memo, document_scope):
                 return False
-            categories = set(snapshot.context_categories) | set(snapshot.payload.get("history_categories", [])) | set(snapshot.payload.get("document_categories", []))
+            categories = (set(snapshot.context_categories) | set(snapshot.payload.get("history_categories", []))
+                          | set(snapshot.payload.get("document_categories", []))
+                          | set(snapshot.payload.get("note_categories", [])))
             # Old command snapshots may precede the category stamp for pending
             # inputs. No persisted row is required for their private values to matter.
             operations = snapshot.payload.get("data", {}).get("advisor_data_operations", [])
@@ -62,7 +64,13 @@ def source_allowed(session: Session, refs: list[dict], excluded=frozenset(), see
                 categories.update(RECORD_CATEGORY.get(operation.get("resource", "").replace("-", "_"))
                     for operation in operations if isinstance(operation, dict) and isinstance(operation.get("resource"), str)
                     and RECORD_CATEGORY.get(operation["resource"].replace("-", "_")) not in snapshot.excluded_categories)
-            if categories & {str(c) for c in excluded} or (excluded and snapshot.payload.get("history_provenance_unknown")):
+            if categories & {str(c) for c in excluded} or (excluded and (snapshot.payload.get("history_provenance_unknown")
+                                                                         or snapshot.payload.get("note_topics_unknown"))):
+                return False
+            # Shared notes the turn cited: still shared, live, topic-allowed, and searched in this request.
+            from app.modules.context.types import payload_note_evidence
+            from app.modules.pages import notes_search
+            if not notes_search.evidence_allowed(session, payload_note_evidence(snapshot.payload), excluded, document_scope):
                 return False
             evidence = snapshot.payload.get("document_dependencies", []) + snapshot.payload.get("data", {}).get("search_documents", {}).get("citations", [])
             for evidence_ref in evidence:
@@ -77,7 +85,7 @@ def source_allowed(session: Session, refs: list[dict], excluded=frozenset(), see
             evidence_refs = [r for r in snapshot.record_references if r.get("role") != "catalog"]
             if any(not deleted_procedure(session, r) and (not record_allowed(session, r.get("table"), r.get("id")) or not record_exists(session, r.get("table"), r.get("id")) or not reference_generation_matches(session, r)) for r in evidence_refs):
                 return False
-            dependencies = [r for r in evidence_refs if r.get("table") in {"memory_revisions", "personal_memories", "advisor_messages", "conversation_summaries", "career_records", "decision_journal", "decision_reviews", "financial_transactions", "holdings", "playbook_revisions"}]
+            dependencies = [r for r in evidence_refs if r.get("table") in {"memory_revisions", "personal_memories", "advisor_messages", "conversation_summaries", "career_records", "decision_journal", "decision_reviews", "financial_transactions", "holdings", "playbook_revisions", "pages"}]
             if not source_allowed(session, dependencies, excluded, seen, memo, document_scope):
                 return False
         elif table in {"personal_memories", "memory_revisions"}:
@@ -130,6 +138,10 @@ def source_allowed(session: Session, refs: list[dict], excluded=frozenset(), see
                     or not record_allowed(session, "playbooks", playbook.id)
                     or set(revision.categories) & {str(c) for c in excluded}
                     or not source_allowed(session, revision.source_references, excluded, seen, memo, document_scope)):
+                return False
+        elif table == "pages":
+            from app.modules.pages import notes_search
+            if not notes_search.ref_allowed(session, ref, excluded, document_scope):
                 return False
         elif table == "conversation_summaries":
             summary = session.get(ConversationSummary, key)

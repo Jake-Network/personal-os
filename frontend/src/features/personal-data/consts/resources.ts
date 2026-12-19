@@ -53,6 +53,9 @@ export const RESOURCES: ResourceMeta[] = [
 ];
 
 export const FIELD_LABEL: Record<string, string> = {
+  text: '추가할 내용',
+  page_id: '노트',
+  record_date: '일기 날짜',
   name: '이름',
   institution: '기관',
   kind: '종류',
