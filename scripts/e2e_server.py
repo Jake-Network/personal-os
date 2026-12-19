@@ -85,6 +85,23 @@ class E2EProvider:
 
 
 llm_gateway_manager.providers["chatgpt_plan"] = E2EProvider()
+
+
+# Notes are indexed as soon as a save lands and with synthetic vectors (no local embedding server in E2E).
+from datetime import timedelta  # noqa: E402
+
+from app.modules.documents import embedding  # noqa: E402
+from app.modules.pages import indexer, page_manager  # noqa: E402
+
+
+async def _synthetic_embed(texts):
+    return [[1.0, 0.0, 0.0] for _ in texts]
+
+
+embedding.embed_texts = _synthetic_embed
+embedding.embed_query = lambda text: [1.0, 0.0, 0.0]
+page_manager.INDEX_IDLE = timedelta(0)
+indexer.POLL_SECONDS = 1
 oauth_manager.status = lambda session: {"connected": True, "status": "connected", "email": "e2e@example.invalid",
                                         "display_name": "E2E", "plan_usage_enabled": True, "scopes": [],
                                         "access_expires_at": None, "last_error_code": None, "usage_url": ""}

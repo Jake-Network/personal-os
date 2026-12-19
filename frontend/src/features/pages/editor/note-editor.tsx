@@ -26,6 +26,8 @@ export interface NoteEditorProps {
   uploadImage?: (file: File) => Promise<{ attachmentId: number }>;
   /** The '@' and '[[' page picker. */
   searchPages?: (query: string) => Promise<MentionTarget[]>;
+  /** Structured records the '@' picker also offers (goals, tasks, projects, applications, decisions). */
+  searchRecords?: (query: string) => MentionTarget[];
   /** Slash "하위 페이지": creates the page and the editor inserts a mention of it. */
   createSubpage?: () => Promise<MentionTarget>;
   onOpenMention?: (target: { table: string; id: number }) => void;
@@ -33,6 +35,10 @@ export interface NoteEditorProps {
   mentionLabels?: Record<string, string>;
   /** `${table}:${id}` -> page icon (emoji); a page without one shows a document glyph. */
   mentionIcons?: Record<string, string | null | undefined>;
+  /** `${table}:${id}` -> a record's current state, shown after its title (live card). */
+  mentionDetails?: Record<string, string | null | undefined>;
+  /** Tables whose records have all loaded: a mention missing from `mentionLabels` is shown as gone. */
+  resolvedTables?: ReadonlySet<string>;
   autoFocus?: boolean;
   className?: string;
   /** Receives the Tiptap editor once it exists, and null when it goes away (focusing the body from a title field, tests). */
@@ -48,10 +54,13 @@ export function NoteEditor({
   onChange,
   uploadImage,
   searchPages,
+  searchRecords,
   createSubpage,
   onOpenMention,
   mentionLabels,
   mentionIcons,
+  mentionDetails,
+  resolvedTables,
   autoFocus = false,
   className,
   onEditorReady,
@@ -68,7 +77,7 @@ export function NoteEditor({
 
   useEffect(() => {
     handlers.current = { onChange, onEditorReady };
-    bridge.sync({ uploadImage, searchPages, createSubpage, onOpenMention, mentionLabels, mentionIcons });
+    bridge.sync({ uploadImage, searchPages, searchRecords, createSubpage, onOpenMention, mentionLabels, mentionIcons, mentionDetails, resolvedTables });
   });
 
   const editor = useEditor({

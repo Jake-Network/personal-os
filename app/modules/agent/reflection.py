@@ -328,7 +328,7 @@ async def reflect(session: Session, job_id: int, payload: dict, *, owner: str) -
     from app.modules.database.model.review_jobs import DecisionReviewRecord
     from app.modules.llm import run_policy
     from app.schema.advisor_runtime_schema import RunCreate
-    from app.modules.advisor.types import AskOptions
+    from app.modules.advisor.types import AskOptions, source_scope
 
     authorization = payload["authorization"]
     run_policy.require(session, authorization)
@@ -344,7 +344,10 @@ async def reflect(session: Session, job_id: int, payload: dict, *, owner: str) -
         if run is None or run.status != "completed":
             return "cancelled", {"state": "source_deleted"}
         body = RunCreate.model_validate(run.input_payload)
-        options, question = body.options(), body.message
+        # Learning never reads notes (design D5): the original question's note-search consent is not reused, so the
+        # past answer and anything derived from shared notes is held to a request without note search.
+        from dataclasses import replace as replace_options
+        options, question = replace_options(body.options(), note_search=False), body.message
         result = run.result or {}
         used_slugs = [item.get("slug") for item in result.get("playbooks", []) if item.get("slug")]
         if run.user_message_id and CORRECTION.search(question or ""):
@@ -374,7 +377,8 @@ async def reflect(session: Session, job_id: int, payload: dict, *, owner: str) -
         options, question = AskOptions(), f"결정 회고: {decision.title}"
         from app.modules.context.source_policy import source_allowed
         excluded = advisor_manager.sharing_exclusions(session, options)
-        if not source_allowed(session, [{"table": "decision_journal", "id": decision.id}], excluded):
+        if not source_allowed(session, [{"table": "decision_journal", "id": decision.id}], excluded,
+                              document_scope=source_scope(options)):
             return "cancelled", {"state": "source_restricted"}
         message_id = decision.source_message_id
         derived = {"decision_review": {"choice": decision.choice, "rationale": decision.rationale,
@@ -390,7 +394,7 @@ async def reflect(session: Session, job_id: int, payload: dict, *, owner: str) -
     excluded = advisor_manager.sharing_exclusions(session, options)
     from app.modules.context.source_policy import source_allowed
     if payload["source"] == "run" and not source_allowed(session, sources, excluded,
-            document_scope={"enabled": options.document_search, "document_ids": list(options.document_ids or [])}):
+            document_scope=source_scope(options)):
         # The old question and diagnostic strings may themselves contain revoked data.
         # Review only freshly assembled, permitted context in that case.
         question = "공유가 허용된 현재 기록에서 재사용할 상담 절차가 있는지 회고해 주세요."
@@ -407,7 +411,7 @@ async def reflect(session: Session, job_id: int, payload: dict, *, owner: str) -
             for ref in sources if ref["table"] == "advisor_messages"
             if (message := session.get(AdvisorMessage, ref["id"])) is not None]
     from app.modules.playbooks.selection import eligible_revisions
-    eligible = eligible_revisions(session, excluded)
+    eligible = eligible_revisions(session, excluded, scope=source_scope(options))
     related, _ = select_playbooks(session, question, excluded, explicit_slugs=used_slugs, eligible=eligible)
     related_slugs = {}
     for revision in related:
@@ -456,7 +460,8 @@ async def reflect(session: Session, job_id: int, payload: dict, *, owner: str) -
     snapshot = session.get(ContextSnapshot, package.snapshot_id)
     taint = set(snapshot.context_categories if snapshot else []) | set(
         (snapshot.payload if snapshot else {}).get("history_categories", [])) | set(
-        (snapshot.payload if snapshot else {}).get("document_categories", []))
+        (snapshot.payload if snapshot else {}).get("document_categories", [])) | set(
+        (snapshot.payload if snapshot else {}).get("note_categories", []))
     # Lessons depend on every current record and catalog entry actually seen by this call,
     # including records added since the original consultation.
     lesson_sources = [*sources, {"table": "context_snapshots", "id": package.snapshot_id}]

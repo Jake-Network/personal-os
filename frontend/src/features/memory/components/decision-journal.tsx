@@ -10,6 +10,7 @@ import { customInstance } from '@/api-client/custom-client';
 import { getListDecisionsQueryKey, useListDecisions, useReviewDecision } from '@/api-client/generated/memory/memory';
 import type { DecisionItem } from '@/api-client/model';
 import { TabToolbar } from '@/components/area-layout';
+import { useConfirm } from '@/components/confirm-dialog';
 import { EmptyState } from '@/components/empty-state';
 import { notify } from '@/components/notify';
 import { QueryStatus } from '@/components/query-status';
@@ -21,6 +22,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { dateOnly } from '@/lib/utils/format';
 import { cn } from '@/lib/utils';
 
+import { RelatedNotes } from '@/features/pages/components/related-notes';
 import { useRecordParam } from '@/features/personal-data/hooks/use-record-param';
 
 import { DecisionFormSheet } from './decision-form';
@@ -46,6 +48,7 @@ function reviewState(d: DecisionItem, now: number) {
 /** The decision's first recorded outcome (on the decision itself) and later outcome reviews are kept apart. */
 function DecisionDetail({ decision: d, onClose }: { decision: DecisionItem; onClose: () => void }) {
   const queryClient = useQueryClient();
+  const confirm = useConfirm();
   const [actual, setActual] = useState('');
   const [more, setMore] = useState('');
   const review = useReviewDecision({
@@ -146,6 +149,14 @@ function DecisionDetail({ decision: d, onClose }: { decision: DecisionItem; onCl
               결과 회고 추가
             </Button>
           </section>
+          <RelatedNotes
+            table='decision_journal'
+            id={d.id}
+            title={d.title}
+            beforeLeave={async () =>
+              !(actual.trim() || more.trim()) || confirm({ title: '작성 중인 결과 회고를 버릴까요?', confirmLabel: '버리고 이동', destructive: true })
+            }
+          />
         </div>
       </SheetContent>
     </Sheet>

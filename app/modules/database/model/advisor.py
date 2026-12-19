@@ -152,7 +152,7 @@ class ProposedAction(Base):
 
     __tablename__ = "proposed_actions"
     id: Mapped[int] = mapped_column(primary_key=True)
-    action: Mapped[str] = mapped_column(String(40))  # create_task | calendar_update | goal_update
+    action: Mapped[str] = mapped_column(String(40))  # create_task | calendar_update | goal_update | note_append
     payload: Mapped[dict] = mapped_column(JSON)
     rationale: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | approved | rejected | failed

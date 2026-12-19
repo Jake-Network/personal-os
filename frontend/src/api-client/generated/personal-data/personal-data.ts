@@ -49,6 +49,7 @@ import type {
   PlannedExpenseItem,
   TaskCreate,
   TaskItem,
+  TaskStatusInput,
   ValueChangeItem,
   WorkoutLogCreate,
   WorkoutLogItem,
@@ -3630,6 +3631,61 @@ export const useDeleteTasks = <TError = ErrorType<HTTPValidationError>, TContext
   queryClient?: QueryClient,
 ): UseMutationResult<Awaited<ReturnType<typeof deleteTasks>>, TError, DeleteTasksMutationVariables, TContext> => {
   return useMutation(getDeleteTasksMutationOptions(options), queryClient);
+};
+/**
+ * Change only the status, so a board built from a cached list never rewrites a newer title or due date.
+ * @summary Update Task Status
+ */
+export const updateTaskStatus = (
+  itemId: number,
+  taskStatusInput: BodyType<TaskStatusInput>,
+  options?: SecondParameter<typeof customInstance>,
+  signal?: AbortSignal,
+) => {
+  return customInstance<TaskItem>(
+    { url: `/api/data/tasks/${itemId}/status`, method: 'PATCH', headers: { 'Content-Type': 'application/json' }, data: taskStatusInput, signal },
+    options,
+  );
+};
+
+export const getUpdateTaskStatusMutationKey = () => ['updateTaskStatus'] as const;
+
+export const getUpdateTaskStatusMutationOptions = <TError = ErrorType<HTTPValidationError>, TContext = unknown>(options?: {
+  mutation?: UseMutationOptions<Awaited<ReturnType<typeof updateTaskStatus>>, TError, UpdateTaskStatusMutationVariables, TContext>;
+  request?: SecondParameter<typeof customInstance>;
+}): UseMutationOptions<Awaited<ReturnType<typeof updateTaskStatus>>, TError, UpdateTaskStatusMutationVariables, TContext> => {
+  const mutationKey = getUpdateTaskStatusMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateTaskStatus>>, UpdateTaskStatusMutationVariables> = props => {
+    const { itemId, data } = props ?? {};
+
+    return updateTaskStatus(itemId, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UpdateTaskStatusMutationResult = NonNullable<Awaited<ReturnType<typeof updateTaskStatus>>>;
+export type UpdateTaskStatusMutationBody = BodyType<TaskStatusInput>;
+export type UpdateTaskStatusMutationError = ErrorType<HTTPValidationError>;
+export type UpdateTaskStatusMutationVariables = { itemId: number; data: BodyType<TaskStatusInput> };
+
+/**
+ * @summary Update Task Status
+ */
+export const useUpdateTaskStatus = <TError = ErrorType<HTTPValidationError>, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<Awaited<ReturnType<typeof updateTaskStatus>>, TError, UpdateTaskStatusMutationVariables, TContext>;
+    request?: SecondParameter<typeof customInstance>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<Awaited<ReturnType<typeof updateTaskStatus>>, TError, UpdateTaskStatusMutationVariables, TContext> => {
+  return useMutation(getUpdateTaskStatusMutationOptions(options), queryClient);
 };
 /**
  * @summary List Items

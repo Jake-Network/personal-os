@@ -7,7 +7,7 @@ from pydantic import ConfigDict
 
 from app.enums.context_category import ALL_CATEGORIES
 from app.modules.advisor.history_service import history_service
-from app.modules.advisor.types import AskOptions
+from app.modules.advisor.types import AskOptions, source_scope
 from app.modules.context.privacy_manager import privacy_manager
 from app.modules.documents import retrieval
 from app.modules.context.source_policy import source_allowed
@@ -25,7 +25,7 @@ class HistoryRetriever(BaseRetriever):
 
     def _prepared(self):
         excluded = self.excluded | privacy_manager.get_excluded(self.session)
-        document_scope = {'enabled': self.options.document_search, 'document_ids': self.options.document_ids or []}
+        document_scope = source_scope(self.options)
         memo = {}
         for document in self.prepared_documents or []:
             if not source_allowed(self.session, [document.metadata['source_reference']], excluded,

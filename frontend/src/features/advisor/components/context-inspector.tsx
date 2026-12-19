@@ -99,7 +99,7 @@ function InspectorBody({ data, mode }: { data: InspectorData; mode: InspectorMod
           <ul className='flex flex-col gap-1.5'>
             {flags.map((f, n) => (
               <li key={n} className='text-xs'>
-                <Badge variant='warning'>{f.category === 'documents' ? '문서' : (CATEGORY_LABEL[f.category as Category] ?? '기타')}</Badge> {flagText(f.code)}
+                <Badge variant='warning'>{f.category === 'documents' ? '문서' : f.category === 'notes' ? '노트' : (CATEGORY_LABEL[f.category as Category] ?? '기타')}</Badge> {flagText(f.code)}
                 {flagDetail(f.code, f.detail) && <div className='text-faint'>{flagDetail(f.code, f.detail)}</div>}
               </li>
             ))}
@@ -120,6 +120,26 @@ function InspectorBody({ data, mode }: { data: InspectorData; mode: InspectorMod
                 {c.filename}
                 {c.section ? ` · ${c.section}` : ''}
                 {c.as_of ? ` · 기준일 ${dateOnly(c.as_of)}` : ''}
+              </p>
+              <p className='mt-2 whitespace-pre-wrap'>{c.text}</p>
+            </details>
+          ))}
+        </Block>
+      )}
+
+      {!!data.note_citations?.length && (
+        <Block title='노트 근거'>
+          {data.note_citations.map(c => (
+            <details key={c.ref} className='mb-2 text-xs'>
+              <summary className='cursor-pointer'>
+                {c.title}
+                {c.section ? ` · ${c.section}` : ''}
+              </summary>
+              <p className='mt-1 text-faint'>
+                <Link href={`/reflect/notes/${c.page_id}`} className='text-primary hover:underline'>
+                  노트 열기
+                </Link>
+                {c.as_of ? ` · 이 시점의 내용 ${dateTime(c.as_of)}` : ''}
               </p>
               <p className='mt-2 whitespace-pre-wrap'>{c.text}</p>
             </details>

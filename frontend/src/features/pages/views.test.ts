@@ -14,6 +14,10 @@ import {
   journalTitle,
   nextSort,
   recentlyEdited,
+  reviewQueue,
+  STALE_DAYS,
+  indexPollInterval,
+  INDEX_POLL_MS,
   sortPages,
   statusColumn,
 } from './views';
@@ -36,6 +40,9 @@ const page = (over: Partial<PageSummary> = {}): PageSummary => ({
   version: 1,
   trashed_at: null,
   favorited_at: null,
+  sharing_enabled: false,
+  categories: [],
+  index_status: 'ready',
   created_at: '2026-12-01T00:00:00Z',
   updated_at: '2026-12-01T00:00:00Z',
   ...over,
@@ -163,5 +170,48 @@ describe('highlightParts', () => {
       { text: 'a+b ', match: false },
       { text: '(c)', match: true },
     ]);
+  });
+});
+
+describe('reviewQueue', () => {
+  const now = Date.parse('2026-12-19T12:00:00Z');
+
+  it('lists active and on-hold pages together, oldest first, and leaves out journals and pages without a status', () => {
+    const fresh = page({ status: 'active', updated_at: '2026-12-18T12:00:00Z' });
+    const stale = page({ status: 'active', updated_at: '2026-11-30T12:00:00Z' });
+    const held = page({ status: 'on_hold', updated_at: '2026-10-01T00:00:00Z' });
+    const heldFresh = page({ status: 'on_hold', updated_at: '2026-12-15T12:00:00Z' });
+    const journal = page({ kind: 'journal', status: 'active', updated_at: '2026-10-01T00:00:00Z' });
+    const done = page({ status: 'done' });
+    const none = page();
+    const queue = reviewQueue([fresh, heldFresh, stale, held, journal, done, none], now);
+    expect(queue.map(item => item.page.id)).toEqual([held.id, stale.id, heldFresh.id, fresh.id]);
+    expect(queue.map(item => [item.idleDays, item.stale])).toEqual([
+      [79, true],
+      [19, true],
+      [4, false],
+      [1, false],
+    ]);
+  });
+
+  it('applies the same staleness threshold to active and on-hold pages', () => {
+    const at = new Date(now - STALE_DAYS * 86_400_000).toISOString();
+    const queue = reviewQueue([page({ status: 'active', updated_at: at }), page({ status: 'on_hold', updated_at: at })], now);
+    expect(queue.map(item => item.stale)).toEqual([true, true]);
+  });
+
+  it('counts a page edited a moment ago as zero days and never negative', () => {
+    const future = page({ status: 'active', updated_at: '2026-12-20T00:00:00Z' });
+    expect(reviewQueue([future], now)[0].idleDays).toBe(0);
+  });
+});
+
+describe('indexPollInterval', () => {
+  it('re-reads a shared page only while its index is pending or processing', () => {
+    expect(indexPollInterval({ sharing_enabled: true, index_status: 'pending' })).toBe(INDEX_POLL_MS);
+    expect(indexPollInterval({ sharing_enabled: true, index_status: 'processing' })).toBe(INDEX_POLL_MS);
+    for (const status of ['ready', 'text_only', 'failed']) expect(indexPollInterval({ sharing_enabled: true, index_status: status })).toBe(false);
+    expect(indexPollInterval({ sharing_enabled: false, index_status: 'pending' })).toBe(false);
+    expect(indexPollInterval(undefined)).toBe(false);
   });
 });

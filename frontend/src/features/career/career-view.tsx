@@ -1,11 +1,12 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, FolderTree, Plus, Search, Trash2 } from 'lucide-react';
 
 import { customInstance } from '@/api-client/custom-client';
+import { getListCareerRecordsQueryKey } from '@/api-client/generated/career/career';
 import { TabToolbar } from '@/components/area-layout';
 import { useConfirm } from '@/components/confirm-dialog';
 import { EmptyState } from '@/components/empty-state';
@@ -18,6 +19,7 @@ import { Input } from '@/components/ui/input';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { dateOnly } from '@/lib/utils/format';
 
+import { RelatedNotes } from '@/features/pages/components/related-notes';
 import { DataForm } from '@/features/personal-data/components/data-form';
 import { useRecordParam } from '@/features/personal-data/hooks/use-record-param';
 import { type OpenApiSpec, schemaFields } from '@/features/personal-data/utils/schema-fields';
@@ -152,9 +154,17 @@ export function CareerView({ recordId }: { recordId: number | null }) {
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
   const [filter, setFilter] = useState('');
 
+  const dirty = useRef(false);
+  const setDirty = useCallback((value: boolean) => {
+    dirty.current = value;
+  }, []);
+  const discardOk = async () => !dirty.current || confirmDialog({ title: '저장하지 않은 변경을 버릴까요?', confirmLabel: '버리기', destructive: true });
+
   const refresh = () =>
     Promise.all([
       cache.invalidateQueries({ queryKey: careerRecordsKey }),
+      // The same records, cached under the generated key by notes' live project cards and property pickers.
+      cache.invalidateQueries({ queryKey: getListCareerRecordsQueryKey() }),
       cache.invalidateQueries({ queryKey: ['/api/timeline'] }),
       cache.invalidateQueries({ queryKey: ['timeline'] }),
     ]);
@@ -302,6 +312,7 @@ export function CareerView({ recordId }: { recordId: number | null }) {
                 submitLabel={editing ? '저장' : '추가'}
                 onSubmit={save}
                 onCancel={close}
+                onDirtyChange={setDirty}
                 extraActions={
                   editing && (
                     <Button type='button' size='icon' variant='ghost-destructive' aria-label='삭제' disabled={remove.isPending} onClick={() => void askRemove(editing)}>
@@ -311,6 +322,7 @@ export function CareerView({ recordId }: { recordId: number | null }) {
                 }
               />
             )}
+            {editing?.kind === 'project' && <RelatedNotes table='career_records' id={editing.id} title={editing.title} beforeLeave={discardOk} />}
           </div>
         </SheetContent>
       </Sheet>

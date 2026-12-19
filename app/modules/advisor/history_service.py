@@ -5,7 +5,7 @@ from app.modules.advisor.history import replay_safe_messages
 from app.modules.advisor.memory_history_manager import (
     index_history, memory_history_manager, relevant_experiences, relevant_history,
 )
-from app.modules.advisor.types import PreparedHistory
+from app.modules.advisor.types import PreparedHistory, source_scope
 from app.modules.context.history_privacy_manager import history_privacy_manager
 from app.modules.context.source_policy import source_allowed
 from app.modules.context.types import payload_evidence
@@ -30,8 +30,11 @@ class HistoryService:
         versions = set(session.scalars(select(DocumentVersion.id).where(
             DocumentVersion.id.in_(version_ids)))) if version_ids else set()
         safe = replay_safe_messages(history, snapshots, excluded, options, visible, versions)
+        # The same scope as the final transport check, so a turn that only indirectly drew on notes or documents this
+        # request may not use is withheld here instead of failing the whole request later.
+        scope = source_scope(options)
         eligible = [m for m in safe if source_allowed(session,
-            [{"table": "advisor_messages", "id": m.id}], excluded)]
+            [{"table": "advisor_messages", "id": m.id}], excluded, document_scope=scope)]
         withheld = list(dict.fromkeys([*decision.withheld_ids,
             *(m.id for m in history if m not in eligible)]))
         return PreparedHistory(eligible, snapshots, withheld, decision.withheld_categories)
@@ -73,7 +76,7 @@ class HistoryService:
             ConversationSummary.last_message_id == overflow['last_message_id'],
             ConversationSummary.generator.in_(['graph_summary_v1', 'runtime_extract_v1']))
             .order_by(ConversationSummary.id.desc()))
-        scope = {'enabled': options.document_search, 'document_ids': options.document_ids or []}
+        scope = source_scope(options)
         for summary in summaries:
             ids = {ref['id'] for ref in summary.source_references if ref.get('table') == 'advisor_messages'}
             if ids == expected and source_allowed(session,

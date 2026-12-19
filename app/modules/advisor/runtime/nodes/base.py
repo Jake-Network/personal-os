@@ -73,9 +73,12 @@ class NodeContext:
     def playbook_catalog(self, query, exclude_slugs=()):
         if self.options is None or self.session is None:
             return {}, []
+        from app.modules.advisor.types import source_scope
         from app.modules.playbooks.selection import catalog_context
+        # The same evidence scope (note search, document search and pins) the assembled request is checked against.
+        options = self.manager.document_options(self.session, self.assembler.conversation, self.options)
         return catalog_context(self.session, self.manager.sharing_exclusions(self.session, self.options), query,
-                               exclude_slugs=exclude_slugs)
+                               exclude_slugs=exclude_slugs, scope=source_scope(options))
 
     async def progress(self, stage, **metadata):
         if self.on_progress:

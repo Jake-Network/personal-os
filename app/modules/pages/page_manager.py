@@ -4,7 +4,8 @@ Each public function is one unit of work and commits it. Saves compare an expect
 row lock and record a request receipt in the same transaction, so a retried request never writes
 twice and a stale editor never overwrites a newer save.
 
-Pages are local-only in phase 1: nothing here is reachable from the advisor, context or job modules.
+Pages are local by default. The advisor reads only shared pages, through notes_search over the pinned revisions the
+indexer (pages/indexer.py) freezes; nothing here is called by the advisor except the approved append (note_append).
 """
 import hashlib
 import json
@@ -18,9 +19,10 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.enums.context_category import Category
 from app.modules.database.model import (
-    CareerRecord, DecisionJournalEntry, Goal, JobApplication, Page, PageAttachment, PageBlock, PageLink, PageRevision,
-    PageWriteReceipt,
+    CareerRecord, DecisionJournalEntry, Goal, JobApplication, Page, PageAttachment, PageBlock, PageChunk, PageLink,
+    PageRevision, PageWriteReceipt,
 )
 from app.modules.database.model.base import utcnow
 from app.modules.finance.clock import local_today
@@ -30,6 +32,9 @@ from app.modules.pages.markdown import page_markdown
 MAX_CONTENT_BYTES = 2 * 1024 * 1024
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 REVISION_MERGE_WINDOW = timedelta(minutes=10)
+# A page is indexed for note search once its editing has paused this long (D7: "유휴 후 한 번만").
+INDEX_IDLE = timedelta(seconds=45)
+MAX_APPEND_CHARS = 4000
 MAX_TAG_LENGTH = 40
 LINKS = {"goal_id": (Goal, None), "project_id": (CareerRecord, "project"),
          "application_id": (JobApplication, None), "decision_id": (DecisionJournalEntry, None)}
@@ -241,6 +246,28 @@ def _restorable(session: Session, content, page_id: int) -> dict:
     return doc
 
 
+def queue_index(page: Page, delay: timedelta | None = None) -> None:
+    """Queue the note index job to run once editing pauses; a running job sees the newer version and starts over."""
+    page.index_status = "pending"
+    page.index_attempts = 0
+    page.index_error = None
+    page.index_retry_after = now() + (INDEX_IDLE if delay is None else delay)
+
+
+def _share_from_current(session: Session, page: Page) -> None:
+    """Sharing (first or again) starts at the text shared now.
+
+    Unshared pages are indexed too, so the index may hold an older revision, including text the user deleted before
+    sharing. Unless the index already matches the current text, it is dropped: the page is searched only once the
+    current text is indexed (notes_index_pending until then, and never if indexing fails)."""
+    indexed = session.get(PageRevision, page.indexed_revision_id) if page.indexed_revision_id else None
+    if indexed is not None and indexed.page_id == page.id and (indexed.title, indexed.content) == (page.title, page.content):
+        return
+    page.indexed_revision_id = None
+    session.execute(delete(PageChunk).where(PageChunk.page_id == page.id))
+    queue_index(page, delay=timedelta(0))
+
+
 def _reindex(session: Session, page: Page) -> None:
     """Rebuild the derived search blocks and mention links from the current body."""
     session.execute(delete(PageBlock).where(PageBlock.page_id == page.id))
@@ -259,6 +286,10 @@ def _apply(session: Session, page: Page, values: dict) -> None:
 
 
 def _apply_fields(session: Session, page: Page, values: dict) -> None:
+    if "sharing_enabled" in values and values["sharing_enabled"] is None:
+        raise PageInvalid("sharing_enabled_required")
+    if "categories" in values:
+        values["categories"] = sorted({str(Category(c)) for c in values["categories"] or []})
     if "tags" in values:
         values["tags"] = _tags(values["tags"] or [])
     if "content" in values:
@@ -407,6 +438,7 @@ def create(session: Session, body) -> Page:
         raise _journal_race(session, values.get("record_date")) or PageConflict("concurrent_write")
     _add_revision(session, page, "create")
     _reindex(session, page)
+    queue_index(page)
     return _commit(session, page, body.request_id, "create", digest, page.record_date)
 
 
@@ -424,20 +456,26 @@ def update(session: Session, page_id: int, body) -> Page:
     _check_version(page, body.expected_version)
     values = body.model_dump(exclude_unset=True, exclude={"request_id", "expected_version"})
     before = (page.title, page.content)
+    was_shared = page.sharing_enabled
     _apply(session, page, values)
     page.version += 1
     page.updated_at = now()
     if (page.title, page.content) != before:
         _revise(session, page)
+        queue_index(page)
     if page.content != before[1]:
         _reindex(session, page)
+    if page.sharing_enabled and not was_shared:
+        _share_from_current(session, page)
     return _commit(session, page, body.request_id, "update", digest, page.record_date)
 
 
 def _revise(session: Session, page: Page) -> None:
     latest = session.scalar(select(PageRevision).where(PageRevision.page_id == page.id)
                             .order_by(PageRevision.id.desc()).limit(1))
-    if latest is not None and latest.reason == "edit" and now() - latest.created_at < REVISION_MERGE_WINDOW:
+    # A pinned revision may be cited by an answer: it never changes, so the edit starts a new revision.
+    if latest is not None and latest.reason == "edit" and not latest.pinned and \
+            now() - latest.created_at < REVISION_MERGE_WINDOW:
         latest.version, latest.title, latest.content, latest.updated_at = page.version, page.title, page.content, now()
     else:
         _add_revision(session, page, "edit")
@@ -460,7 +498,54 @@ def restore_revision(session: Session, page_id: int, revision_id: int, body) -> 
     page.updated_at = now()
     _add_revision(session, page, "restore")
     _reindex(session, page)
+    queue_index(page)
     return _commit(session, page, body.request_id, "restore_revision", digest)
+
+
+def append_text(session: Session, *, page_id: int | None = None, record_date: date | None = None, text: str,
+                require_shared: bool = False) -> Page:
+    """Append paragraphs at the end of a page, or of the journal for a local date (today by default), creating that
+    journal if needed. Used only for an advisor proposal the user approved; it never edits existing blocks.
+
+    Does not commit: the approval that calls it owns the transaction (and its audit record)."""
+    text = (text or "").replace("\r\n", "\n").strip()
+    if not text or len(text) > MAX_APPEND_CHARS:
+        raise PageInvalid("append_text_invalid")
+    if page_id is not None:
+        page = get(session, page_id, lock=True)
+        _check_live(page)
+        # Checked under the row lock: sharing turned off after the proposal was made blocks the approval.
+        if require_shared and not page.sharing_enabled:
+            raise PageInvalid("append_target_not_shared")
+    else:
+        record_date = record_date or local_today()
+        _lock_tree(session)
+        page = session.scalar(select(Page).where(Page.kind == "journal", Page.record_date == record_date)
+                              .with_for_update().execution_options(populate_existing=True))
+        if page is None:
+            page = Page(kind="journal", record_date=record_date, title=record_date.isoformat(), tags=[],
+                        content=dict(EMPTY_DOC), version=1, position=_end_position(session, None))
+            session.add(page)
+            session.flush()
+            _add_revision(session, page, "create")
+        else:
+            _check_live(page)
+    blocks = []
+    for line in text.split("\n"):
+        block = {"type": "paragraph", "attrs": {"id": str(uuid4())}}
+        if line.strip():
+            block["content"] = [{"type": "text", "text": line}]
+        blocks.append(block)
+    existing = page.content.get("content") if isinstance(page.content, dict) else None
+    body = {"type": "doc", "content": [*(existing if isinstance(existing, list) else []), *blocks]}
+    page.content = _check_content(session, body, page.id)
+    page.version += 1
+    page.updated_at = now()
+    _add_revision(session, page, "append")
+    _reindex(session, page)
+    queue_index(page)
+    session.flush()
+    return page
 
 
 def _subtree_ids(session: Session, root_id: int) -> list[int]:
@@ -536,8 +621,11 @@ def restore(session: Session, page_id: int) -> Page:
     return page
 
 
-def purge(session: Session, page_id: int) -> None:
-    """Permanently delete a trashed page with its subtree, revisions, attachments and receipts."""
+def purge(session: Session, page_id: int, *, purge_evidence: bool = False) -> None:
+    """Permanently delete a trashed page with its subtree, revisions, chunks, attachments and receipts.
+
+    Answers that cited a deleted page are tainted first (never resent); purge_evidence also deletes their captured
+    context, as document deletion does."""
     _lock_tree(session)
     page = get(session, page_id, lock=True)
     if page.trashed_at is None:
@@ -548,7 +636,9 @@ def purge(session: Session, page_id: int) -> None:
     # Only the batch trashed together with it goes; descendants trashed separately stay in the trash as roots.
     doomed = list(session.scalars(select(Page.id).where(Page.id.in_(ids), Page.trashed_with_id == page.trashed_with_id)))
     session.execute(sql_update(Page).where(Page.parent_id.in_(doomed), Page.id.not_in(doomed)).values(parent_id=None))
-    # Revisions, attachments and receipts cascade; the parent FK is checked at statement end.
+    from app.modules.pages import notes_search
+    notes_search.invalidate_evidence(session, doomed, purge=purge_evidence)
+    # Revisions, chunks, attachments and receipts cascade; the parent FK is checked at statement end.
     session.execute(delete(Page).where(Page.id.in_(doomed)))
     session.commit()
 
@@ -568,6 +658,7 @@ def open_journal(session: Session, record_date: date | None) -> tuple[Page, bool
     try:
         session.flush()
         _add_revision(session, page, "create")
+        queue_index(page)
         session.commit()
     except IntegrityError:
         session.rollback()
@@ -627,8 +718,11 @@ def duplicate(session: Session, page_id: int, body) -> Page:
         session.flush()
         mapping[row.id] = clone.id
     copy.content = page_content.remap(source.content, mapping, lambda: str(uuid4()))
+    # Sharing is a per-page decision: a copy starts private.
+    copy.categories = list(source.categories or [])
     _add_revision(session, copy, "create")
     _reindex(session, copy)
+    queue_index(copy)
     return _commit(session, copy, body.request_id, "duplicate", digest)
 
 

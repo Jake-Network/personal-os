@@ -5,13 +5,13 @@ import json
 import re
 
 from app.modules.context.errors import BudgetExceeded
-from app.modules.context.types import DataQualityFlag, data_citations
+from app.modules.context.types import DataQualityFlag, data_citations, note_citations
 
 # Budget reduction order, lowest priority first. Sections not listed rank just above news.
 SECTION_PRIORITY: tuple[str, ...] = (
     "get_relevant_news", "get_market_data", "get_health_summary", "get_monthly_asset_history", "get_tasks",
     "playbooks",
-    "search_documents", "get_calendar_events", "get_interview_schedule", "get_goals", "get_job_applications",
+    "search_documents", "search_notes", "get_calendar_events", "get_interview_schedule", "get_goals", "get_job_applications",
     "get_profile", "get_portfolio_summary", "get_cashflow_summary", "get_accounts_summary", "cash_runway",
 )
 # Calculated numbers the advisor must never lose; their row lists can be summarized, the section cannot go.
@@ -26,8 +26,8 @@ MAX_FLAGS = 40
 
 
 def fit_document_excerpts(data: dict, char_limit: int) -> None:
-    """Share at most half the budget (10,000 chars) evenly among the cited excerpts."""
-    citations = data_citations(data)
+    """Share at most half the budget (10,000 chars) evenly among the cited document and note excerpts."""
+    citations = [*data_citations(data), *note_citations(data)]
     if not citations:
         return
     budget = min(10_000, max(0, char_limit // 2))

@@ -4,6 +4,7 @@
  * Personal OS
  * OpenAPI spec version: 0.2.0
  */
+import type { Category } from './category';
 import type { PagePatchContent } from './pagePatchContent';
 import type { PagePatchKind } from './pagePatchKind';
 import type { PagePatchStatus } from './pagePatchStatus';
@@ -19,6 +20,8 @@ export interface PagePatch {
   project_id?: number | null;
   application_id?: number | null;
   decision_id?: number | null;
+  sharing_enabled?: boolean | null;
+  categories?: Category[] | null;
   content?: PagePatchContent;
   /**
    * @minLength 1

@@ -94,3 +94,15 @@ def test_all_day_calendar_event_round_trips_and_needs_an_end(client):
     assert created.json()["all_day"] is True
     assert client.post("/api/data/calendar-events", json={**body, "ends_at": None}).status_code == 422
     assert client.post("/api/data/calendar-events", json={"title": "회의", "starts_at": "2026-10-18T05:00:00Z"}).json()["all_day"] is False
+
+
+def test_task_status_change_keeps_fields_saved_elsewhere(client):
+    """The task board changes only the status: a title or due date saved in another tab is not rewritten."""
+    task = client.post("/api/data/tasks", json={"title": "처음 제목", "due_on": "2026-12-20"}).json()
+    assert client.put(f"/api/data/tasks/{task['id']}", json={"title": "다른 탭에서 바꾼 제목", "due_on": "2026-12-24",
+                                                            "status": "todo"}).status_code == 200
+    moved = client.patch(f"/api/data/tasks/{task['id']}/status", json={"status": "doing"})
+    assert moved.status_code == 200, moved.text
+    assert (moved.json()["status"], moved.json()["title"], moved.json()["due_on"]) == ("doing", "다른 탭에서 바꾼 제목", "2026-12-24")
+    assert client.patch(f"/api/data/tasks/{task['id']}/status", json={"status": "later"}).status_code == 422
+    assert client.patch("/api/data/tasks/999999/status", json={"status": "done"}).status_code == 404

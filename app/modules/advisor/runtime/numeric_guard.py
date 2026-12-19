@@ -30,7 +30,7 @@ def numeric_values(value):
             if key not in IGNORED_NUMERIC_FIELDS and not key.endswith('_id') and not key.endswith('_ids'))) if value else set()
     if isinstance(value, (list, tuple)):
         return set().union(*(numeric_values(item) for item in value)) if value else set()
-    text = re.sub(r'\[(?:document_chunks|advisor_messages):\d+\]', '', str(value))
+    text = re.sub(r'\[(?:document_chunks|page_chunks|advisor_messages):\d+\]', '', str(value))
     text = re.sub(r'https?://[^\s<>]+', '', text)
     text = re.sub(r'\b(\d{4})-(\d{1,2})-(\d{1,2})\b', r'\1 \2 \3', text)
     values = set()

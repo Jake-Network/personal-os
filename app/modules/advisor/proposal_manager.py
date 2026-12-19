@@ -32,6 +32,9 @@ def _validate_payload(action: str, payload: dict) -> dict:
         "create_task": {"title", "due_on", "priority", "estimate_minutes"},
         "calendar_update": {"event_id", "title", "starts_at", "ends_at", "kind"},
         "goal_update": {"goal_id", "current_value", "target_date", "status"},
+        # Paragraphs appended to a shared note (page_id) or to a journal (record_date, today by default). It never
+        # edits existing text; the approval shows exactly what will be added.
+        "note_append": {"page_id", "record_date", "text"},
     }
     if action not in allowed:
         raise ProposalError(f"unsupported action {action}")
@@ -49,7 +52,18 @@ def _validate_payload(action: str, payload: dict) -> dict:
             raise ProposalError("title required")
         if "priority" in p and p["priority"] not in ("low", "normal", "high"):
             raise ProposalError("invalid priority")
-        for key in ("event_id", "goal_id", "estimate_minutes"):
+        if action == "note_append":
+            text = p.get("text")
+            if not isinstance(text, str) or not text.strip():
+                raise ProposalError("text required")
+            p["text"] = text.replace("\r\n", "\n").strip()
+            if len(p["text"]) > 4000:
+                raise ProposalError("text exceeds 4000 characters")
+            if p.get("page_id") is not None and p.get("record_date") is not None:
+                raise ProposalError("page_id or record_date, not both")
+            if "record_date" in p:
+                parse_date(p["record_date"])
+        for key in ("event_id", "goal_id", "estimate_minutes", "page_id"):
             if key in p and p[key] is not None:
                 if isinstance(p[key], bool) or not isinstance(p[key], int) or p[key] <= 0:
                     raise ProposalError(f"{key} must be a positive integer")
@@ -115,6 +129,14 @@ def _fingerprint(target) -> str:
     return hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
 
 
+def _check_note_target(session: Session, action: str, payload: dict) -> None:
+    """The advisor saw only shared, live notes; an append may target only one of those (or a journal by date)."""
+    if action == "note_append" and payload.get("page_id"):
+        from app.modules.pages import notes_search
+        if not notes_search.append_target_ok(session, payload["page_id"]):
+            raise ProposalError("proposal target not found")
+
+
 def _validate_target_changes(action: str, payload: dict, target) -> None:
     if (action == "calendar_update" and target is not None and target.all_day
             and {"starts_at", "ends_at"}.intersection(payload)):
@@ -134,6 +156,7 @@ class ProposalManager:
                 action = proposal.get("action")
                 payload = _validate_payload(action, proposal.get("payload"))
                 _validate_target_changes(action, payload, _target(session, action, payload))
+                _check_note_target(session, action, payload)
             except ProposalError:
                 dropped += 1
                 continue
@@ -150,6 +173,11 @@ class ProposalManager:
             payload = _validate_payload(action, proposal.get("payload"))
             target = _target(session, action, payload)
             _validate_target_changes(action, payload, target)
+            _check_note_target(session, action, payload)
+            if action == "note_append" and not payload.get("page_id") and not payload.get("record_date"):
+                # Fix the journal day now and show it on the card: approving after midnight must not move the entry.
+                from app.modules.finance.clock import local_today
+                payload["record_date"] = local_today().isoformat()
             if target is not None:
                 before = {}
                 for key in payload:
@@ -292,6 +320,14 @@ class ProposalManager:
                 changes["status"] = p["status"]
             goal_handler.update(session, goal, changes)
             return {"table": "goals", "id": goal.id}
+
+        if action == "note_append":
+            from app.modules.pages import notes_search
+            try:
+                return notes_search.apply_append(session, page_id=p.get("page_id"),
+                                                 record_date=parse_date(p.get("record_date")), text=p["text"])
+            except ValueError as exc:
+                raise ProposalError(f"note append failed: {exc}") from exc
 
         raise ProposalError(f"unsupported action {action}")
 

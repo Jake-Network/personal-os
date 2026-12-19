@@ -17,6 +17,7 @@ from app.modules.advisor.memory_store import ConfirmedMemoryStore
 from app.modules.advisor.retrievers import HistoryRetriever, DocumentRetriever
 from app.enums.context_category import ALL_CATEGORIES
 from app.modules.advisor.history_service import history_service
+from app.modules.advisor.types import source_scope
 from app.modules.agent.settings_manager import style_instruction
 
 
@@ -63,7 +64,7 @@ class ContextAssembler:
         self.run_catalog_refs = []
         self.memory_store = ConfirmedMemoryStore(session,
             allowed=frozenset(ALL_CATEGORIES) - manager.sharing_exclusions(session, options),
-            document_scope={'enabled': options.document_search, 'document_ids': options.document_ids or []})
+            document_scope=source_scope(options))
 
     async def validate_interfaces(self, query, package, options, history):
         """Consume common retrieval interfaces without repeating searches or model payloads.
@@ -91,7 +92,7 @@ class ContextAssembler:
             raise AdvisorError('문서 근거 선택이 변경되었습니다.', provider_code='source_policy_changed')
         self.memory_store.allowed = frozenset(ALL_CATEGORIES) - excluded
         self.memory_store.request_query = query
-        self.memory_store.document_scope = {'enabled': options.document_search, 'document_ids': options.document_ids or []}
+        self.memory_store.document_scope = source_scope(options)
         from app.config import settings
         historical_date = re.search(r'(?<!\d)(\d{4}-\d{2}-\d{2})(?!\d)', query)
         self.memory_store.at = None
@@ -253,8 +254,7 @@ class ContextAssembler:
                 extra_refs = list(record_sources)
                 if not source_allowed(self.session, extra_refs,
                         self.manager.sharing_exclusions(self.session, options),
-                        document_scope={'enabled': options.document_search,
-                                        'document_ids': list(options.document_ids or [])}):
+                        document_scope=source_scope(options)):
                     raise AdvisorError('상담 절차나 회고 근거가 변경되었습니다.', provider_code='source_policy_changed')
                 refs.extend(stamp_references(self.session, extra_refs))
                 refs.extend(stamp_references(self.session,
@@ -342,7 +342,8 @@ class ContextAssembler:
                                      [*self.run_catalog_refs, *catalog_refs]}.values())
                 if catalog_refs:
                     from app.modules.context.source_policy import procedures_sendable
-                    if not procedures_sendable(self.session, catalog_refs, self.manager.sharing_exclusions(self.session, options)):
+                    if not procedures_sendable(self.session, catalog_refs, self.manager.sharing_exclusions(self.session, options),
+                                               source_scope(options)):
                         raise AdvisorError('상담 절차의 공유 설정이 변경되었습니다.', provider_code='source_policy_changed')
                     # Kept beside the evidence (never in the sent payload), marked so history checks skip it.
                     refs.extend({**ref, 'role': 'catalog'} for ref in stamp_references(self.session, catalog_refs))

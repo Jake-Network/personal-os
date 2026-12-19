@@ -7,6 +7,8 @@ export interface DraftOptions {
   documentSearch: boolean;
   /** null = search by topic (and inherit the previous turn's documents); [] = explicitly cleared. */
   documentIds: number[] | null;
+  /** Search the notes shared for consultation (off unless turned on; never inherited by a new draft). */
+  noteSearch: boolean;
   webSearch: boolean;
   webQuery: string;
   allowDataRecording: boolean;
@@ -18,12 +20,20 @@ export interface DraftOptions {
 
 export const MAX_DOCUMENTS = 5;
 
+/**
+ * Options that hold for one question only, cleared once the server has confirmed it accepted the run. Note search is
+ * a per-question consent: it must never carry over to the next question. An uncertain send keeps them (and its
+ * request ID) so the retry is the same request.
+ */
+export const ACCEPTED_RUN_RESET = { webSearch: false, webQuery: '', noteSearch: false } as const satisfies Partial<DraftOptions>;
+
 /** A fresh draft; a new consultation opened from a document starts with that document selected. */
 export function initialDraft(conversationId: number | null, documentParam: string | null): DraftOptions {
   const id = Number(documentParam);
   return {
     documentSearch: true,
     documentIds: conversationId === null && Number.isSafeInteger(id) && id > 0 ? [id] : null,
+    noteSearch: false,
     webSearch: false,
     webQuery: '',
     allowDataRecording: false,
@@ -39,6 +49,7 @@ export function documentOptionsOf(d: DraftOptions) {
   return {
     document_search: d.documentSearch,
     document_ids: d.documentIds,
+    note_search: d.noteSearch,
     history_company: d.historyCompany || null,
     history_project: d.historyProject ? Number(d.historyProject) : null,
     history_decision: d.historyDecision ? Number(d.historyDecision) : null,

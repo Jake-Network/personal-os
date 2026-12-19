@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { RunCreate } from '@/api-client/model';
 
-import { documentOptionsOf, initialDraft, planRunRequest, submitBlock } from './send-logic';
+import { ACCEPTED_RUN_RESET, documentOptionsOf, initialDraft, planRunRequest, submitBlock } from './send-logic';
 
 const base = {
   text: '퇴사해도 될까?',
@@ -48,8 +48,26 @@ describe('advisor send logic', () => {
     expect(documentOptionsOf(fresh).allow_data_recording).toBe(false);
     expect(documentOptionsOf({ ...fresh, allowDataRecording: true }).allow_data_recording).toBe(true);
     expect(initialDraft(13, null).allowDataRecording).toBe(false);
+    // Note search is a per-question consent: every new draft starts with it off.
+    expect(documentOptionsOf(fresh).note_search).toBe(false);
+    expect(documentOptionsOf({ ...fresh, noteSearch: true }).note_search).toBe(true);
+    expect(initialDraft(null, '3').noteSearch).toBe(false);
     const previous = { conversationId: 12, body: { message: '오늘 10km 뛰었어', request_id: 'old', allow_data_recording: false } as RunCreate };
     expect(planRunRequest(previous, { ...previous.body, request_id: 'new', allow_data_recording: true } as RunCreate, 12)).toEqual({ action: 'reconcile' });
+  });
+
+  it('clears note-search consent after an accepted run but keeps it for an uncertain retry', () => {
+    const draft = { ...initialDraft(7, null), noteSearch: true, webSearch: true, webQuery: '회사', depth: 'deep' as const, historyCompany: 'A' };
+    const next = { ...draft, ...ACCEPTED_RUN_RESET };
+    expect(documentOptionsOf(next).note_search).toBe(false);
+    expect(next).toMatchObject({ webSearch: false, webQuery: '', depth: 'deep', historyCompany: 'A' });
+    // Acceptance unknown: the draft is untouched, so the retry is the very same request (same ID, note search on).
+    const body = { message: 'q', request_id: 'old', ...documentOptionsOf(draft) } as RunCreate;
+    const retry = planRunRequest({ conversationId: 7, body }, { ...body, request_id: 'new' } as RunCreate, 7);
+    expect(retry).toEqual({ action: 'send', body });
+    expect(retry.action === 'send' && retry.body.note_search).toBe(true);
+    // Turning note search off before resending is a different request and must be reconciled first.
+    expect(planRunRequest({ conversationId: 7, body }, { ...body, request_id: 'new', note_search: false } as RunCreate, 7)).toEqual({ action: 'reconcile' });
   });
 
   it('reuses an uncertain request only when nothing the user controls changed', () => {

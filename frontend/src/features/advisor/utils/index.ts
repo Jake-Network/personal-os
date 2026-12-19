@@ -58,6 +58,7 @@ export function snapshotToInspector(s: SnapshotResponse): InspectorData {
     context_reused: false,
     document_citations:
       (s.payload as { data?: { search_documents?: { citations?: InspectorData['document_citations'] } } }).data?.search_documents?.citations ?? [],
+    note_citations: (s.payload as { data?: { search_notes?: { citations?: InspectorData['note_citations'] } } }).data?.search_notes?.citations ?? [],
     web_sources: (s.payload as { data?: { web_search?: { pages?: InspectorData['web_sources'] } } }).data?.web_search?.pages ?? [],
     playbooks: snapshotPlaybooks(s.payload),
     categories: s.context_categories,

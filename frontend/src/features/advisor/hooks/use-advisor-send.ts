@@ -13,7 +13,7 @@ import type { Category, ConversationCreateDomain, RunCreate } from '@/api-client
 import { workspaceApi, workspaceKey } from '../api';
 import type { InspectorData, InspectorMode } from '../types';
 import { optionsFor } from '../utils';
-import { type DraftOptions, documentOptionsOf, initialDraft, type PendingRequest, planRunRequest, SUBMIT_BLOCK_MESSAGE, submitBlock } from '../utils/send-logic';
+import { ACCEPTED_RUN_RESET, type DraftOptions, documentOptionsOf, initialDraft, type PendingRequest, planRunRequest, SUBMIT_BLOCK_MESSAGE, submitBlock } from '../utils/send-logic';
 import { isUnfinished, type useWorkspace } from './use-workspace';
 
 type Workspace = ReturnType<typeof useWorkspace>;
@@ -205,6 +205,8 @@ export function useAdvisorSend({
           const accepted = [recovered.active_run, recovered.latest_run].some(run => run?.request_id === previous.body.request_id);
           if (accepted) {
             pendingRequest.current = null;
+            // That question's note-search consent was used; the changed question needs its own.
+            if (previous.body.note_search) updateDraft({ noteSearch: false });
             onSaved();
             throw new Error('이전 질문은 이미 접수되었습니다. 답변을 확인한 뒤 바꾼 설정으로 다시 보내 주세요.');
           }
@@ -221,7 +223,7 @@ export function useAdvisorSend({
       setUncertainRetry(false);
       onSaved();
       setInput('');
-      if (!waiting) updateDraft({ webSearch: false, webQuery: '' });
+      if (!waiting) updateDraft(ACCEPTED_RUN_RESET);
       setForcedOn(new Set());
       setForcedOff(new Set());
       setPreviewState(null);

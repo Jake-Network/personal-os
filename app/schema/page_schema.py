@@ -3,6 +3,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.enums.context_category import Category
+
 PageKind = Literal["note", "journal", "project_log", "review", "meeting"]
 PageStatus = Literal["active", "on_hold", "done"]
 RequestId = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.:-]+$")
@@ -20,6 +22,10 @@ class PageFields(BaseModel):
     project_id: int | None = None
     application_id: int | None = None
     decision_id: int | None = None
+    # Advisor sharing (D5): a page reaches a model only when shared here AND note search is on for the request.
+    sharing_enabled: bool | None = None
+    # Topics for topic exclusions; a shared page without topics is not sent while any exclusion applies.
+    categories: list[Category] | None = Field(default=None, max_length=len(Category))
     # ProseMirror document JSON (design D2); the server validates and normalises it.
     content: dict[str, Any] | None = None
 
@@ -75,6 +81,10 @@ class PageSummary(BaseModel):
     version: int
     trashed_at: datetime | None
     favorited_at: datetime | None
+    sharing_enabled: bool
+    categories: list[str]
+    # Note index for advisor search: pending | processing | ready | text_only (no embedding) | failed.
+    index_status: str
     created_at: datetime
     updated_at: datetime
 

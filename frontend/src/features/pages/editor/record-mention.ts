@@ -68,8 +68,10 @@ export const RecordMention = Node.create({
 
 /**
  * The editor's mention: an inline chip with the record's icon and its current title. `mentionLabels` (live titles from
- * the caller) wins over the label stored in the document, which is only the title at the time of linking. A click, or
- * Enter while the chip is selected, calls `onOpenMention`.
+ * the caller) wins over the label stored in the document, which is only the title at the time of linking. A record's
+ * current state (`mentionDetails`) follows the title, so the chip is a live card; a record that no longer exists says
+ * so instead of showing its old title as if it were current. A click, or Enter while the chip is selected, calls
+ * `onOpenMention`.
  */
 export function createRecordMentionView(bridge: EditorBridge) {
   return RecordMention.extend({
@@ -85,17 +87,27 @@ export function createRecordMentionView(bridge: EditorBridge) {
         icon.setAttribute('aria-hidden', 'true');
         const label = document.createElement('span');
         label.className = 'record-mention-label';
-        dom.append(icon, label);
+        const detail = document.createElement('span');
+        detail.className = 'record-mention-detail';
+        dom.append(icon, label, detail);
 
         const render = () => {
           const { table, id } = node.attrs as { table: string; id: number };
           const key = mentionKey(table, id);
-          const title = bridge.callbacks.mentionLabels?.[key] ?? (String(node.attrs.label ?? '').trim() || table);
+          const { mentionLabels, mentionIcons, mentionDetails, resolvedTables, onOpenMention } = bridge.callbacks;
+          const live = mentionLabels?.[key];
+          const missing = live === undefined && !!resolvedTables?.has(table);
+          const title = live ?? (String(node.attrs.label ?? '').trim() || table);
+          const state = missing ? '찾을 수 없음' : (mentionDetails?.[key] ?? '');
           dom.setAttribute('data-table', table);
           dom.setAttribute('data-id', String(id));
-          setIcon(icon, bridge.callbacks.mentionIcons?.[key] || (table === 'pages' ? 'page' : '↗'));
+          dom.classList.toggle('is-missing', missing);
+          setIcon(icon, mentionIcons?.[key] || (table === 'pages' ? 'page' : '↗'));
           label.textContent = title;
-          dom.title = bridge.callbacks.onOpenMention ? `${title} 열기` : title;
+          detail.textContent = state;
+          detail.hidden = !state;
+          const described = state ? `${title} (${state})` : title;
+          dom.title = missing ? `${title}: 삭제되었거나 찾을 수 없는 항목입니다` : onOpenMention ? `${described} 열기` : described;
         };
         render();
         const unwatch = bridge.watchMention(render);

@@ -2,12 +2,15 @@
 
 import { type ReactNode, useState } from 'react';
 
-import { CalendarDays, ChevronDown, CircleDot, Flag, Gavel, Hash, Layers, Rocket, Send, X } from 'lucide-react';
+import { CalendarDays, ChevronDown, CircleDot, Flag, Gavel, Hash, Layers, MessageSquareShare, Rocket, Send, Tags, X } from 'lucide-react';
 
 import { useListCareerRecords } from '@/api-client/generated/career/career';
 import { useListDecisions } from '@/api-client/generated/memory/memory';
 import { useListGoals, useListJobApplications } from '@/api-client/generated/personal-data/personal-data';
-import { type PageDetail } from '@/api-client/model';
+import { type Category, type PageDetail } from '@/api-client/model';
+import { ChipGroup } from '@/components/toggle-group';
+import { Switch } from '@/components/ui/switch';
+import { ALL_CATEGORIES, CATEGORY_LABEL } from '@/lib/labels';
 import { cn } from '@/lib/utils';
 
 import { KIND_LABEL, KINDS, STATUS_LABEL, STATUSES } from '../api';
@@ -102,10 +105,63 @@ function TagEditor({ tags, onChange, disabled }: { tags: string[]; onChange: (ta
   );
 }
 
+const INDEX_LABEL: Record<string, string> = {
+  pending: '상담 검색에 반영하는 중',
+  processing: '상담 검색에 반영하는 중',
+  ready: '상담 검색에 반영됨',
+  text_only: '단어로만 검색됨 (임베딩 서버를 쓸 수 없음)',
+  failed: '상담 검색에 반영하지 못함',
+};
+
+/**
+ * Advisor sharing (D5): off by default. A shared page is still sent only when a question turns note search on; its
+ * topics decide which topic exclusions keep it out, and a page without topics is held back while any applies.
+ */
+function SharingRows({ page, onChange, disabled }: { page: PageDetail; onChange: (fields: PageFields) => void; disabled?: boolean }) {
+  const topics = (page.categories ?? []) as Category[];
+  return (
+    <>
+      <Row icon={<MessageSquareShare />} label='상담 공유'>
+        <div className='flex min-h-8 flex-wrap items-center gap-2 px-2'>
+          <Switch
+            aria-label='상담에 공유'
+            checked={page.sharing_enabled}
+            disabled={disabled}
+            onCheckedChange={sharing_enabled => onChange({ sharing_enabled })}
+          />
+          <span className='text-xs text-muted-foreground'>
+            {page.sharing_enabled ? '노트 검색을 켠 질문에서만 근거로 씁니다' : '상담 모델에 보내지 않습니다'}
+          </span>
+          {page.sharing_enabled && INDEX_LABEL[page.index_status] && (
+            <span className={cn('text-xs', page.index_status === 'failed' ? 'text-destructive' : 'text-faint')}>· {INDEX_LABEL[page.index_status]}</span>
+          )}
+        </div>
+      </Row>
+      {page.sharing_enabled && (
+        <Row icon={<Tags />} label='주제'>
+          <div className='flex flex-col gap-1 px-1 py-1'>
+            <ChipGroup
+              label='주제'
+              value={topics}
+              onChange={categories => !disabled && onChange({ categories })}
+              options={ALL_CATEGORIES.map(category => ({ value: category, label: CATEGORY_LABEL[category] }))}
+            />
+            {topics.length === 0 && (
+              <span className='text-xs text-warning'>주제가 없으면 주제를 제외한 질문에는 보내지 않습니다.</span>
+            )}
+          </div>
+        </Row>
+      )}
+    </>
+  );
+}
+
 /** Notion-style property rows: fixed page properties (design D3). Each change saves right away. */
 export function PageProperties({ page, onChange, disabled }: { page: PageDetail; onChange: (fields: PageFields) => void; disabled?: boolean }) {
   const hasLinks = !!(page.goal_id || page.project_id || page.application_id || page.decision_id);
-  const [open, setOpen] = useState(page.kind !== 'note' || !!page.status || page.tags.length > 0 || !!page.record_date || hasLinks);
+  const [open, setOpen] = useState(
+    page.kind !== 'note' || !!page.status || page.tags.length > 0 || !!page.record_date || hasLinks || page.sharing_enabled,
+  );
   const goals = useListGoals({ query: { enabled: open } });
   const applications = useListJobApplications({ query: { enabled: open } });
   const projects = useListCareerRecords({ kind: 'project' }, { query: { enabled: open } });
@@ -230,6 +286,7 @@ export function PageProperties({ page, onChange, disabled }: { page: PageDetail;
           />
         </Row>
       )}
+      <SharingRows page={page} onChange={onChange} disabled={disabled} />
       <div className='mt-1 flex gap-1'>
         {hidden > 0 && (
           <button

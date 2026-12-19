@@ -36,7 +36,7 @@ class DataQualityFlag(TypedDict):
     """A caveat on the context data, surfaced to the model and the Context Inspector."""
 
     code: str
-    category: str  # a Category value, "documents" or "system"
+    category: str  # a Category value, "documents", "notes" or "system"
     detail: NotRequired[str]
     count: NotRequired[int]  # repeats merged into this flag
     document_ids: NotRequired[list[int]]
@@ -70,6 +70,16 @@ def data_citations(data: dict) -> list[DocumentCitation]:
 
 def payload_citations(payload: dict) -> list[DocumentCitation]:
     return data_citations(payload.get("data", {}))
+
+
+def note_citations(data: dict) -> list[dict]:
+    """Shared-note excerpts in a package's `data` (pages/notes_search.py): pinned revisions, never live pages."""
+    return data.get("search_notes", {}).get("citations", [])
+
+
+def payload_note_evidence(payload: dict) -> list[dict]:
+    """Every (page_id, revision_id) a snapshot depends on."""
+    return [*payload.get("note_dependencies", []), *note_citations(payload.get("data", {}))]
 
 
 def payload_evidence(payload: dict) -> list[dict]:
@@ -151,6 +161,7 @@ class ContextPackage:
             "record_references": [ref for ref in self.record_references if ref.get("role") != "catalog"],
             "data_quality_flags": self.data_quality_flags,
             "document_citations": payload_citations(self.payload),
+            "note_citations": note_citations(self.payload.get("data", {})),
             "web_sources": self.payload.get('data', {}).get('web_search', {}).get('pages', []),
             "playbooks": [{"ref": ref, "playbook_id": item.get("playbook_id"), "slug": item.get("slug"),
                            "title": item.get("title")}

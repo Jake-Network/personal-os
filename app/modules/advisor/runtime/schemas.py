@@ -57,7 +57,7 @@ class Plan(StrictModel):
 
 
 class Proposal(StrictModel):
-    action: Literal['create_task', 'calendar_update', 'goal_update']
+    action: Literal['create_task', 'calendar_update', 'goal_update', 'note_append']
     payload: dict
     rationale: str = ''
 

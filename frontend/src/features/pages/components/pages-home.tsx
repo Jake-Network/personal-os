@@ -57,6 +57,7 @@ import {
   statusColumn,
 } from '../views';
 import { PageIcon } from './page-icon';
+import { ReviewQueue } from './review-queue';
 
 type View = 'table' | 'board' | 'list';
 
@@ -83,6 +84,7 @@ export function PagesHome() {
       />
       <TemplateGallery />
       <RecentPages pages={pages} pending={tree.isPending} />
+      <ReviewQueue pages={pages} />
       <PageDatabase pages={pages} tree={tree} />
     </div>
   );

@@ -25,11 +25,14 @@ function mentionPicker(editor: Editor, bridge: EditorBridge, char: '@' | '[[') {
     items: async ({ query }) => {
       const search = bridge.callbacks.searchPages;
       if (!search) return [];
+      // '[[' links pages only (as in Notion); '@' also offers the structured records the caller knows.
+      const records = char === '@' ? (bridge.callbacks.searchRecords?.(query.trim()) ?? []) : [];
       try {
         const found = await search(query.trim());
-        return found.slice(0, MAX_RESULTS).map(target => ({ kind: 'target' as const, target }));
+        return [...found.slice(0, MAX_RESULTS), ...records].map(target => ({ kind: 'target' as const, target }));
       } catch {
-        return [{ kind: 'error' as const }];
+        // A failed page search still offers the records, with the failure said above them.
+        return [{ kind: 'error' as const }, ...records.map(target => ({ kind: 'target' as const, target }))];
       }
     },
     command: ({ editor: current, range, props }: { editor: Editor; range: Range; props: MentionItem }) => {
@@ -46,7 +49,7 @@ function mentionPicker(editor: Editor, bridge: EditorBridge, char: '@' | '[[') {
     },
     render: suggestionMenu<MentionItem, MentionItem>({
       id: char === '@' ? 'mention-menu' : 'mention-menu-brackets',
-      label: '페이지 링크',
+      label: char === '@' ? '링크' : '페이지 링크',
       view: ({ items, loading, query, range }): MenuView<MentionItem> => {
         if (range.from !== session) {
           session = range.from;
@@ -54,15 +57,26 @@ function mentionPicker(editor: Editor, bridge: EditorBridge, char: '@' | '[[') {
         }
         if (!loading) shown = items;
         const list = loading ? shown : items;
-        if (list[0]?.kind === 'error') return { sections: [], message: '페이지를 검색하지 못했습니다. 잠시 뒤 다시 입력해 보세요.' };
-        const entries = list.flatMap(item => {
-          if (item.kind !== 'target') return [];
+        const failed = list[0]?.kind === 'error';
+        const groups = new Map<string, { item: MentionItem; icon: string; label: string; description?: string }[]>();
+        for (const item of list) {
+          if (item.kind !== 'target') continue;
           const key = mentionKey(item.target.table, item.target.id);
           const label = bridge.callbacks.mentionLabels?.[key] ?? (item.target.label || '제목 없음');
-          return [{ item, icon: item.target.icon || bridge.callbacks.mentionIcons?.[key] || 'page', label }];
-        });
-        const message = loading ? '검색 중…' : query.trim() ? `'${query.trim()}'와 일치하는 페이지가 없습니다` : '링크할 페이지가 없습니다';
-        return { sections: [{ title: '페이지 링크', entries }], message };
+          const group = item.target.group ?? '페이지';
+          const entry = { item, icon: item.target.icon || bridge.callbacks.mentionIcons?.[key] || 'page', label, description: item.target.detail ?? undefined };
+          groups.set(group, [...(groups.get(group) ?? []), entry]);
+        }
+        const sections = [...groups].map(([title, entries]) => ({ title, entries }));
+        const noun = char === '@' ? '항목' : '페이지';
+        const message = failed
+          ? '페이지를 검색하지 못했습니다. 잠시 뒤 다시 입력해 보세요.'
+          : loading
+            ? '검색 중…'
+            : query.trim()
+              ? `'${query.trim()}'와 일치하는 ${noun}이 없습니다`
+              : `링크할 ${noun}이 없습니다`;
+        return { sections, message, notice: failed && sections.length ? '페이지를 검색하지 못했습니다.' : undefined };
       },
     }),
   });

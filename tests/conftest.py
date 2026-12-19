@@ -280,6 +280,7 @@ def client(session, monkeypatch, checkpoint_schema):
     from app.modules.documents import document_manager
     from app.modules.jobs import job_manager
     from app.modules.agent import reflection
+    from app.modules.pages import indexer
 
     async def idle_worker(_database, stop):
         await stop.wait()
@@ -289,6 +290,7 @@ def client(session, monkeypatch, checkpoint_schema):
     monkeypatch.setattr(document_manager, "process_pending", idle_worker)
     monkeypatch.setattr(job_manager, "process_pending", idle_worker)
     monkeypatch.setattr(reflection, "process_pending", idle_worker)
+    monkeypatch.setattr(indexer, "process_pending", idle_worker)
     # The API only answers to loopback hosts (LocalTrustMiddleware); TestClient defaults to "testserver".
     with TestClient(app, base_url="http://127.0.0.1:8000") as c:
         from app.config import settings

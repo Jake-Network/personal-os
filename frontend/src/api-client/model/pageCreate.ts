@@ -4,6 +4,7 @@
  * Personal OS
  * OpenAPI spec version: 0.2.0
  */
+import type { Category } from './category';
 import type { PageCreateContent } from './pageCreateContent';
 import type { PageCreateKind } from './pageCreateKind';
 import type { PageCreateStatus } from './pageCreateStatus';
@@ -19,6 +20,8 @@ export interface PageCreate {
   project_id?: number | null;
   application_id?: number | null;
   decision_id?: number | null;
+  sharing_enabled?: boolean | null;
+  categories?: Category[] | null;
   content?: PageCreateContent;
   /**
    * @minLength 1

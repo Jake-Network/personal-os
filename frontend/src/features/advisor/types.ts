@@ -28,9 +28,24 @@ export interface RouteInfo {
   reason: 'keyword' | 'override' | 'previous_turn' | 'domain' | 'fallback';
 }
 
+/** A shared-note excerpt: a pinned revision of the page, as sent. */
+export interface NoteCitation {
+  ref: string;
+  page_id: number;
+  revision_id: number;
+  chunk_id: number;
+  title: string;
+  kind: string;
+  record_date: string | null;
+  section: string | null;
+  text: string;
+  as_of: string | null;
+}
+
 export interface InspectorData {
   route?: RouteInfo;
   document_citations?: DocumentCitation[];
+  note_citations?: NoteCitation[];
   web_sources?: WebSource[];
   /** Approved procedures sent with this request (preview) or used by this answer (snapshot). */
   playbooks?: InspectorPlaybook[];

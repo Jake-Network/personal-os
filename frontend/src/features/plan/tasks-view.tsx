@@ -24,6 +24,7 @@ import { recordHref, useRecordParam } from '@/features/personal-data/hooks/use-r
 import { useResourceRows, useUpdateRow } from '@/features/personal-data/hooks/use-resource';
 
 import { SourceCalendar } from './source-calendar';
+import { TaskBoard } from './task-board';
 import { useStoredView, ViewToggle } from './view-toggle';
 
 type Group = 'overdue' | 'today' | 'week' | 'later' | 'undated' | 'done';
@@ -96,11 +97,20 @@ export function TaskRow({ task, today, goal, onOpen }: { task: Row; today: strin
   );
 }
 
+const TASK_VIEWS = ['list', 'board', 'calendar'] as const;
+
+/** Board order inside a column: the earliest due first (undated last), important ones first on the same day. */
+export function boardOrder(tasks: Row[]): Row[] {
+  return [...tasks].sort(
+    (a, b) => String(a.due_on ?? '9999').localeCompare(String(b.due_on ?? '9999')) || Number(b.priority === 'high') - Number(a.priority === 'high') || a.id - b.id,
+  );
+}
+
 /** Open work grouped by when it is due; check a box to finish it. */
 export function TasksView({ recordId }: { recordId: number | null }) {
   const tasks = useResourceRows('tasks');
   const goals = useResourceRows('goals');
-  const [view, setView] = useStoredView('plan-tasks');
+  const [view, setView] = useStoredView('plan-tasks', 'list', TASK_VIEWS);
   const [selected, setSelected] = useRecordParam(recordId);
   const [creating, setCreating] = useState(false);
   const [showDone, setShowDone] = useState(false);
@@ -127,7 +137,7 @@ export function TasksView({ recordId }: { recordId: number | null }) {
         </Button>
         <span className='text-ui text-muted-foreground'>{tasks.data ? `남은 일 ${open}개` : ''}</span>
         <div className='ml-auto'>
-          <ViewToggle value={view} onChange={setView} />
+          <ViewToggle value={view} onChange={setView} board />
         </div>
       </TabToolbar>
 
@@ -135,6 +145,8 @@ export function TasksView({ recordId }: { recordId: number | null }) {
 
       {view === 'calendar' ? (
         <SourceCalendar sources={['tasks']} />
+      ) : view === 'board' ? (
+        tasks.data && <TaskBoard tasks={boardOrder(tasks.data)} goals={goalMap} today={today} onOpen={t => setSelected(t.id)} />
       ) : (
         tasks.data && (
           <>
