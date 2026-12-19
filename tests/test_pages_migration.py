@@ -12,6 +12,11 @@ PAGE_TABLES = ("pages", "page_revisions", "page_attachments", "page_write_receip
 PREVIOUS = "0020_cashflow_rules_recurring"
 
 
+def own_schema(connection):
+    """The test's schema. Without it the inspector lists every table visible on the search path, public included."""
+    return connection.execute(text("SELECT current_schema()")).scalar_one()
+
+
 def test_upgrade_preserves_existing_rows_and_downgrade_removes_only_pages(postgres_url):
     config = alembic_config(postgres_url)
     command.upgrade(config, PREVIOUS)
@@ -46,7 +51,7 @@ def test_upgrade_preserves_existing_rows_and_downgrade_removes_only_pages(postgr
                 "VALUES (42, '남는 목표', 'personal', 'short', 'active', '2026-12-01', '2026-12-01')"))
         command.downgrade(config, PREVIOUS)
         with engine.begin() as connection:
-            tables = set(inspect(connection).get_table_names())
+            tables = set(inspect(connection).get_table_names(schema=own_schema(connection)))
             assert not tables & set(PAGE_TABLES)
             assert connection.execute(text("SELECT title FROM goals WHERE id = 42")).scalar_one() == "남는 목표"
     finally:
@@ -101,7 +106,7 @@ def test_blocks_links_revision_backfills_existing_bodies_and_tolerates_legacy_js
             assert connection.execute(text("SELECT count(*) FROM pages WHERE favorited_at IS NULL")).scalar_one() == 4
         command.downgrade(config, "0021_pages")
         with engine.begin() as connection:
-            assert not {"page_blocks", "page_links"} & set(inspect(connection).get_table_names())
+            assert not {"page_blocks", "page_links"} & set(inspect(connection).get_table_names(schema=own_schema(connection)))
             assert connection.execute(text("SELECT count(*) FROM pages")).scalar_one() == 4
     finally:
         engine.dispose()
