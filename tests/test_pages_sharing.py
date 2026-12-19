@@ -273,3 +273,216 @@ def test_the_runtime_offers_note_search_only_when_turned_on():
     from app.modules.advisor.runtime.adapters import read_tools
     assert "search_notes" in read_tools(SimpleNamespace(options=ON))
     assert "search_notes" not in read_tools(SimpleNamespace(options=OFF))
+
+
+# ---- PR #18 review fixes -----------------------------------------------------------------------------------
+
+def test_sharing_starts_at_the_current_text_not_an_older_index(session):
+    """Text deleted before sharing is never searched, even though the unshared page was indexed with it."""
+    page = new_page(session, "메모", f"이직 준비 {PRIVATE}")
+    index_all(session)
+    page = session.get(Page, page.id)
+    page = page_manager.update(session, page.id, PagePatch(request_id=uuid4().hex, expected_version=page.version,
+                                                           content=doc("이직 준비 체크리스트")))
+    page = page_manager.update(session, page.id, PagePatch(request_id=uuid4().hex, expected_version=page.version,
+                                                           sharing_enabled=True))
+    result = notes_search.search(session, "이직 준비")
+    assert result.data["citations"] == [] and {"code": "notes_index_pending", "category": "notes", "count": 1} in result.flags
+    assert session.scalar(select(PageChunk.id).where(PageChunk.page_id == page.id)) is None
+    index_all(session)
+    citations = notes_search.search(session, "이직 준비").data["citations"]
+    assert [c["page_id"] for c in citations] == [page.id] and PRIVATE not in json.dumps(citations, ensure_ascii=False)
+
+
+def test_sharing_an_unchanged_indexed_page_is_searchable_at_once(session):
+    page = new_page(session, "메모", "이직 준비 체크리스트")
+    index_all(session)
+    page = session.get(Page, page.id)
+    indexed = page.indexed_revision_id
+    page_manager.update(session, page.id, PagePatch(request_id=uuid4().hex, expected_version=page.version,
+                                                    sharing_enabled=True))
+    assert [c["revision_id"] for c in notes_search.search(session, "이직 준비").data["citations"]] == [indexed]
+
+
+def test_a_remote_embedding_address_keeps_notes_word_only(session, monkeypatch):
+    from dataclasses import replace
+
+    async def never(texts):
+        raise AssertionError("page text must not reach a remote embedding server")
+
+    monkeypatch.setattr(indexer, "settings", replace(indexer.settings, embedding_url="http://192.0.2.10:11434"))
+    monkeypatch.setattr(embedding, "embed_texts", never)
+    monkeypatch.setattr(embedding, "embed_query", lambda text: (_ for _ in ()).throw(AssertionError("query")))
+    page = new_page(session, "독서", "몰입에 관한 책을 읽었다", sharing_enabled=True)
+    unshared = new_page(session, "일기", "몰입이 안 되는 날")
+    index_all(session)
+    for row in (session.get(Page, page.id), session.get(Page, unshared.id)):
+        assert (row.index_status, row.index_error) == ("text_only", "embedding_not_local")
+    assert [c["page_id"] for c in notes_search.search(session, "몰입 책").data["citations"]] == [page.id]
+    for url, local in [("http://127.0.0.1:11434", True), ("http://localhost:8080", True),
+                       ("http://embeddings:8080", True), ("https://api.example.com", False), ("ftp://127.0.0.1", False)]:
+        monkeypatch.setattr(indexer, "settings", replace(indexer.settings, embedding_url=url))
+        assert indexer.embedding_is_local() is local
+
+
+def test_a_slow_embedding_keeps_its_lease_and_words_are_searchable_meanwhile(session, monkeypatch):
+    monkeypatch.setattr(indexer, "LEASE_SECONDS", 1)
+    monkeypatch.setattr(indexer, "HEARTBEAT_SECONDS", 0.2)
+    seen = {}
+
+    async def slow(texts):
+        with db.session() as other:
+            seen["words"] = [c["page_id"] for c in notes_search.search(other, "운동 기록").data["citations"]]
+        await asyncio.sleep(2.5)  # longer than the lease: only renewal keeps it
+        return [[1.0, 0.0, 0.0] for _ in texts]
+
+    monkeypatch.setattr(embedding, "embed_texts", slow)
+    page = new_page(session, "운동", "이번 주 운동 기록", sharing_enabled=True)
+    index_all(session)
+    assert seen["words"] == [page.id]
+    assert session.get(Page, page.id).index_status == "ready"
+    assert session.scalar(select(PageChunk.embedding).where(PageChunk.page_id == page.id)) is not None
+
+
+def test_a_turn_that_replayed_a_note_answer_inherits_its_dependency(session, notes, fake_provider):
+    shared, _ = notes
+    conversation = advisor_manager.create_conversation(session, "노트 상담")
+    fake_provider.reply = f"노트에 따르면 {SHARED} 입니다."
+    ask(session, conversation, "내 노트에서 이직 준비 내용을 알려줘", ON)
+    fake_provider.reply = "INDIRECT-ANSWER-7Q 앞 답변을 이어서 정리했습니다."
+    ask(session, conversation, "앞 답변을 이어서 정리해줘", ON)
+    follow_up = context(fake_provider.requests[-1])
+    assert {d["page_id"] for d in follow_up.get("note_dependencies", [])} == {shared.id}
+    fake_provider.requests.clear()
+    fake_provider.reply = "새 답변"
+    ask(session, conversation, "다른 이야기", OFF)  # neither answer is resent, and the request is not failed
+    assert fake_provider.requests and "INDIRECT-ANSWER-7Q" not in sent(fake_provider) and SHARED not in sent(fake_provider)
+
+
+def test_procedures_learned_from_notes_follow_the_request_scope(session, notes, fake_provider):
+    from app.modules.advisor.types import source_scope
+    from app.modules.context.source_policy import procedures_sendable
+    from app.modules.database.model import Playbook, PlaybookRevision
+    from app.modules.playbooks.selection import catalog_context, eligible_revisions
+    conversation = advisor_manager.create_conversation(session, "노트 상담")
+    ask(session, conversation, "내 노트에서 이직 준비 내용을 알려줘", ON)
+    snapshot_id = context(fake_provider.requests[-1])["context_snapshot_id"]
+    playbook = Playbook(slug="노트-절차", status="active", source="advisor")
+    session.add(playbook)
+    session.flush()
+    revision = PlaybookRevision(playbook_id=playbook.id, revision=1, title="노트에서 배운 절차", summary="요약",
+                                triggers=["이직"], categories=["career"], body="1. 확인한다.", status="active",
+                                source="advisor", source_references=[{"table": "context_snapshots", "id": snapshot_id}])
+    session.add(revision)
+    session.commit()
+    ref = [{"table": "playbook_revisions", "id": revision.id}]
+    assert [r.id for _, r in eligible_revisions(session, frozenset(), scope=source_scope(ON))] == [revision.id]
+    assert eligible_revisions(session, frozenset(), scope=source_scope(OFF)) == []
+    assert catalog_context(session, frozenset(), "이직", scope=source_scope(OFF))[0]["items"] == {}
+    assert procedures_sendable(session, ref, frozenset(), source_scope(ON))
+    assert not procedures_sendable(session, ref, frozenset(), source_scope(OFF))
+    fake_provider.requests.clear()
+    ask(session, conversation, "이직 고민", OFF)
+    assert "노트에서 배운 절차" not in sent(fake_provider)
+
+
+def test_purging_a_note_follows_copies_through_messages_summaries_and_derivations(session, notes, fake_provider):
+    from app.modules.database.model import AdvisorConversation, ConversationSummary
+    shared, _ = notes
+    conversation = advisor_manager.create_conversation(session, "노트 상담")
+    ask(session, conversation, "내 노트에서 이직 준비 내용을 알려줘", ON)
+    answer = session.scalar(select(AdvisorMessage).where(AdvisorMessage.conversation_id == conversation.id,
+                                                        AdvisorMessage.role == "assistant"))
+    other = AdvisorConversation(title="다른 상담")
+    session.add(other)
+    session.flush()
+    summary = ConversationSummary(conversation_id=conversation.id, first_message_id=answer.id,
+                                  last_message_id=answer.id, content="요약", generator="graph_summary_v1",
+                                  source_references=[{"table": "advisor_messages", "id": answer.id}])
+    session.add(summary)
+    session.flush()
+
+    def snapshot(key, refs=(), derived=()):
+        session.add(ContextSnapshot(id=key, conversation_id=other.id, context_categories=[], record_references=list(refs),
+                                    source_updated_at={}, data_quality_flags=[],
+                                    payload={"data": {}, "derived_snapshot_ids": list(derived)}, content_hash=key))
+
+    snapshot("via-message", [{"table": "advisor_messages", "id": answer.id}])
+    snapshot("via-summary", [{"table": "conversation_summaries", "id": summary.id}])
+    snapshot("via-derived", derived=["via-message"])
+    snapshot("unrelated")
+    session.commit()
+    page_manager.trash(session, shared.id)
+    page_manager.purge(session, shared.id, purge_evidence=True)
+    session.expire_all()
+    assert [session.get(ContextSnapshot, key) is None for key in ("via-message", "via-summary", "via-derived")] == \
+        [True, True, True]
+    assert session.get(ContextSnapshot, "unrelated") is not None
+
+
+def test_a_note_purge_waits_for_a_context_being_assembled(session):
+    from sqlalchemy import text
+    from app.modules.context.evidence_lock import EVIDENCE_LOCK_KEY, hold_evidence_lock
+    with db.session() as assembling, db.session() as purging:
+        hold_evidence_lock(assembling)
+        assert purging.scalar(text("SELECT pg_try_advisory_xact_lock(:k)"), {"k": EVIDENCE_LOCK_KEY}) is False
+        assembling.commit()
+        assert purging.scalar(text("SELECT pg_try_advisory_xact_lock(:k)"), {"k": EVIDENCE_LOCK_KEY}) is True
+        purging.rollback()
+
+
+def test_note_append_rechecks_sharing_and_fixes_the_journal_day(session, notes, monkeypatch):
+    shared, _ = notes
+    actions, _ = proposal_manager.record(session, None, None, [
+        {"action": "note_append", "payload": {"page_id": shared.id, "text": "덧붙임"}},
+        {"action": "note_append", "payload": {"text": "오늘 일기"}}], [])
+    session.commit()
+    page = session.get(Page, shared.id)
+    page_manager.update(session, page.id, PagePatch(request_id=uuid4().hex, expected_version=page.version,
+                                                    sharing_enabled=False))
+    with pytest.raises(ProposalError):
+        proposal_manager.approve(session, actions[0].id)
+    assert "덧붙임" not in json.dumps(session.get(Page, shared.id).content, ensure_ascii=False)
+    proposed_day = date.fromisoformat(actions[1].payload["record_date"])
+    from app.modules.finance import clock
+    monkeypatch.setattr(clock, "local_today", lambda: proposed_day + timedelta(days=1))  # approved after midnight
+    journal = session.get(Page, proposal_manager.approve(session, actions[1].id)["id"])
+    assert journal.record_date == proposed_day
+
+
+def test_note_citations_are_checked_against_the_excerpts_sent(session, notes, fake_provider):
+    from types import SimpleNamespace
+    from app.modules.advisor.requests import build_request
+    from app.modules.advisor.runtime.nodes import answer as answer_node
+    from app.modules.advisor.runtime.schemas import FinalAnswer
+    from app.modules.context.snapshots import to_package
+    from app.modules.context.types import HistoryDecision
+    from app.modules.llm.errors import AdvisorError
+    conversation = advisor_manager.create_conversation(session, "노트 상담")
+    ask(session, conversation, "내 노트에서 이직 준비 내용을 알려줘", ON)
+    package = context(fake_provider.requests[-1])
+    sent_ref = package["data"]["search_notes"]["citations"][0]["ref"]
+    snapshot = session.get(ContextSnapshot, package["context_snapshot_id"])
+
+    def run(text):
+        async def progress(*args, **kwargs):
+            return None
+
+        async def call(*args, **kwargs):
+            return FinalAnswer(answer=text, proposals=[], memories=[])
+        ctx = SimpleNamespace(session=session, progress=progress, call=call)
+        state = {"model_calls": 0, "limitations": [], "results": {}, "scenarios": [], "query": "질문",
+                 "snapshot_id": snapshot.id}
+        return asyncio.run(answer_node.finish(ctx, state))
+
+    assert run(f"노트에 적혀 있습니다 [{sent_ref}]")["answer"]
+    with pytest.raises(AdvisorError) as error:
+        run("노트에 적혀 있습니다 [page_chunks:987654]")
+    assert error.value.provider_code == "invalid_citation"
+    # Replayed later without that excerpt, the old note citation is dropped from the resent text.
+    old = SimpleNamespace(id=1, role="assistant", content=f"앞선 답변 [{sent_ref}]")
+    empty = to_package(snapshot, False)
+    empty = type(empty)(**{**empty.__dict__, "payload": {**empty.payload, "data": {}}})
+    request = build_request("m", HistoryDecision([old], [], []), empty, "질문", frozenset())
+    replayed = next(item["content"] for item in request.input if item["role"] == "assistant")
+    assert sent_ref not in replayed and "[과거 노트 근거 생략]" in replayed

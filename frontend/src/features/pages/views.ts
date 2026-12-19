@@ -94,36 +94,35 @@ export function groupByStatus<T extends PageSummary>(pages: T[], override: Recor
   return groups;
 }
 
-/** An active page untouched this many days is called out on the review list. */
+/** A followed page (active or on hold) untouched this many days is called out on the review list. */
 export const STALE_DAYS = 14;
 
 export interface ReviewItem<T> {
   page: T;
   /** Whole days since the last edit. */
   idleDays: number;
-  /** Active and not edited for STALE_DAYS or more. */
+  /** Not edited for STALE_DAYS or more. */
   stale: boolean;
 }
 
 /**
- * Pages still being followed (status active or on hold), for the review list: stale ones first, then active before on
- * hold, then the longest untouched. Journals are dated records, not work to follow up, so they are left out.
+ * Pages still being followed (status active or on hold), together and longest untouched first, with one staleness rule
+ * for both. Journals are dated records, not work to follow up, so they are left out.
  */
 export function reviewQueue<T extends PageSummary>(pages: T[], now: number): ReviewItem<T>[] {
   return pages
     .filter(page => page.kind !== 'journal' && (page.status === 'active' || page.status === 'on_hold'))
     .map(page => {
       const idleDays = Math.max(0, Math.floor((now - Date.parse(page.updated_at)) / 86_400_000));
-      return { page, idleDays, stale: page.status === 'active' && idleDays >= STALE_DAYS };
+      return { page, idleDays, stale: idleDays >= STALE_DAYS };
     })
-    .sort(
-      (a, b) =>
-        Number(b.stale) - Number(a.stale) ||
-        Number(a.page.status !== 'active') - Number(b.page.status !== 'active') ||
-        b.idleDays - a.idleDays ||
-        a.page.id - b.page.id,
-    );
+    .sort((a, b) => b.idleDays - a.idleDays || a.page.id - b.page.id);
 }
+
+/** While the open page's index is being built, its status is re-read this often (ms); otherwise never. */
+export const INDEX_POLL_MS = 3000;
+export const indexPollInterval = (page: Pick<PageSummary, 'index_status' | 'sharing_enabled'> | undefined): number | false =>
+  page?.sharing_enabled && (page.index_status === 'pending' || page.index_status === 'processing') ? INDEX_POLL_MS : false;
 
 /** The most recently edited pages first. */
 export function recentlyEdited<T extends PageSummary>(pages: T[], limit: number): T[] {

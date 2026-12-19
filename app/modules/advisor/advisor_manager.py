@@ -11,7 +11,7 @@ from app.enums.context_category import ALL_CATEGORIES, Category
 from app.modules.advisor.history import inherited_evidence
 from app.modules.advisor.history_service import history_service
 from app.modules.advisor.requests import build_request
-from app.modules.advisor.types import AskOptions, PreparedHistory
+from app.modules.advisor.types import AskOptions, PreparedHistory, source_scope
 from app.modules.context.context_builder_manager import ContextBuilderManager, context_builder_manager
 from app.modules.context.routing import ContextRouter, context_router
 from app.modules.context.privacy_manager import privacy_manager
@@ -81,6 +81,10 @@ class AdvisorManager:
         return excluded
 
     def prepare_context(self, session, query, conversation, options, conversation_id=None):
+        # Until this transaction commits its snapshot, a note purge waits; one already running finishes first, so
+        # nothing read below is copied from a page being deleted (notes_search.invalidate_evidence).
+        from app.modules.context.evidence_lock import hold_evidence_lock
+        hold_evidence_lock(session)
         last_snapshot = context_snapshot_handler.get_latest_for_conversation(session, conversation.id) if conversation else None
         options = self.document_options(session, conversation, options, last_snapshot)
         route = self.route(session, query, conversation, options, last_snapshot)
@@ -97,7 +101,8 @@ class AdvisorManager:
         inherited = inherited_evidence(prepared)
         experiences = history_service.experiences(session, query, excluded, options)
         from app.modules.playbooks.selection import select_playbooks
-        playbooks, playbook_flags = select_playbooks(session, query, excluded, options.playbook_ids, options.playbook_slugs)
+        playbooks, playbook_flags = select_playbooks(session, query, excluded, options.playbook_ids, options.playbook_slugs,
+                                                     scope=source_scope(options))
         package = self.builder.build(session, route, conversation_id=conversation_id, query=query,
                                      document_search=options.document_search,
                                      document_ids=options.document_ids or (), excluded=excluded,
@@ -105,6 +110,9 @@ class AdvisorManager:
                                      inherited_citations=inherited.citations,
                                      inherited_dependencies=inherited.dependencies,
                                      inherited_categories=inherited.categories,
+                                     inherited_note_dependencies=inherited.note_dependencies,
+                                     inherited_note_categories=inherited.note_categories,
+                                     inherited_note_unknown=inherited.note_unknown,
                                      inherited_unknown=inherited.unknown,
                                      history_document_refs=inherited.document_refs,
                                      history_message_refs=[m.id for m in prepared.messages],

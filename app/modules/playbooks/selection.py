@@ -24,8 +24,11 @@ def explicit_slug(message: str) -> str | None:
     return match.group(1) if match else None
 
 
-def eligible_revisions(session: Session, excluded) -> list[tuple[Playbook, PlaybookRevision]]:
-    """Active revisions the current sharing policy allows; compute once and pass it along per request."""
+def eligible_revisions(session: Session, excluded, scope=None) -> list[tuple[Playbook, PlaybookRevision]]:
+    """Active revisions the current sharing policy allows; compute once and pass it along per request.
+
+    `scope` is the request's source scope (advisor.types.source_scope): a procedure learned from notes or documents
+    is offered only to a request that may use them, the same check the final transport applies."""
     rows = session.execute(select(Playbook, PlaybookRevision).join(
         PlaybookRevision, PlaybookRevision.playbook_id == Playbook.id).where(
             Playbook.status == "active", PlaybookRevision.status == "active")
@@ -33,12 +36,14 @@ def eligible_revisions(session: Session, excluded) -> list[tuple[Playbook, Playb
     # Learned revisions often cite the same snapshots; one memo walks each shared origin once.
     memo = {}
     return [(playbook, revision) for playbook, revision in rows
-            if source_allowed(session, [{"table": "playbook_revisions", "id": revision.id}], excluded, memo=memo)]
+            if source_allowed(session, [{"table": "playbook_revisions", "id": revision.id}], excluded, memo=memo,
+                              document_scope=scope)]
 
 
-def catalog_context(session: Session, excluded, query: str, *, exclude_slugs=(), max_chars=4000, eligible=None):
+def catalog_context(session: Session, excluded, query: str, *, exclude_slugs=(), max_chars=4000, eligible=None,
+                    scope=None):
     """Bound discovery metadata and retain the exact revisions offered to the model."""
-    eligible = eligible_revisions(session, excluded) if eligible is None else eligible
+    eligible = eligible_revisions(session, excluded, scope) if eligible is None else eligible
     rows = [(p, r) for p, r in eligible if p.slug not in exclude_slugs]
     text = query.casefold()
     rows.sort(key=lambda pair: (-sum(term.casefold() in text for term in
@@ -56,9 +61,10 @@ def catalog_context(session: Session, excluded, query: str, *, exclude_slugs=(),
     return {"procedural_not_facts": True, "items": items}, flags
 
 
-def select_playbooks(session: Session, query: str, excluded, explicit_ids=(), explicit_slugs=(), eligible=None):
+def select_playbooks(session: Session, query: str, excluded, explicit_ids=(), explicit_slugs=(), eligible=None,
+                     scope=None):
     """Return (revisions, flags). Explicitly requested but unavailable playbooks are disclosed."""
-    eligible = eligible_revisions(session, excluded) if eligible is None else eligible
+    eligible = eligible_revisions(session, excluded, scope) if eligible is None else eligible
     by_id = {playbook.id: (playbook, revision) for playbook, revision in eligible}
     by_slug = {playbook.slug: (playbook, revision) for playbook, revision in eligible}
     chosen, flags = [], []

@@ -342,7 +342,8 @@ class ContextAssembler:
                                      [*self.run_catalog_refs, *catalog_refs]}.values())
                 if catalog_refs:
                     from app.modules.context.source_policy import procedures_sendable
-                    if not procedures_sendable(self.session, catalog_refs, self.manager.sharing_exclusions(self.session, options)):
+                    if not procedures_sendable(self.session, catalog_refs, self.manager.sharing_exclusions(self.session, options),
+                                               source_scope(options)):
                         raise AdvisorError('상담 절차의 공유 설정이 변경되었습니다.', provider_code='source_policy_changed')
                     # Kept beside the evidence (never in the sent payload), marked so history checks skip it.
                     refs.extend({**ref, 'role': 'catalog'} for ref in stamp_references(self.session, catalog_refs))

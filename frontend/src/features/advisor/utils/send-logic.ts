@@ -20,6 +20,13 @@ export interface DraftOptions {
 
 export const MAX_DOCUMENTS = 5;
 
+/**
+ * Options that hold for one question only, cleared once the server has confirmed it accepted the run. Note search is
+ * a per-question consent: it must never carry over to the next question. An uncertain send keeps them (and its
+ * request ID) so the retry is the same request.
+ */
+export const ACCEPTED_RUN_RESET = { webSearch: false, webQuery: '', noteSearch: false } as const satisfies Partial<DraftOptions>;
+
 /** A fresh draft; a new consultation opened from a document starts with that document selected. */
 export function initialDraft(conversationId: number | null, documentParam: string | null): DraftOptions {
   const id = Number(documentParam);

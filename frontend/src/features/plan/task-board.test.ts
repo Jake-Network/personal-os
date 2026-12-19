@@ -1,7 +1,8 @@
+import { MutationObserver, QueryClient } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 
 import { boardOrder } from './tasks-view';
-import { groupTasks, taskColumn } from './task-board';
+import { groupTasks, type TaskColumn, taskColumn, trackMove } from './task-board';
 
 describe('task board', () => {
   const tasks = [
@@ -21,6 +22,33 @@ describe('task board', () => {
     expect(groups.todo.map(t => t.id)).toEqual([1, 4, 5]);
     expect(groups.doing).toEqual([]);
     expect(groups.done.map(t => t.id)).toEqual([2, 3]);
+  });
+
+  it('clears each card when its own request settles, even when two moves overlap on one mutation', async () => {
+    let moving: Record<number, TaskColumn> = {};
+    const setMoving = (update: (m: Record<number, TaskColumn>) => Record<number, TaskColumn>) => {
+      moving = update(moving);
+    };
+    const release: Record<number, () => void> = {};
+    // The same observer `useMutation` uses: one mutation shared by both moves, as on the board.
+    const observer = new MutationObserver(new QueryClient(), {
+      mutationFn: ({ id }: { id: number }) =>
+        new Promise<void>((resolve, reject) => {
+          release[id] = id === 2 ? () => reject(new Error('fail')) : resolve;
+        }),
+    });
+    const errors: unknown[] = [];
+    const first = trackMove(setMoving, 1, 'done', () => observer.mutate({ id: 1 }), e => errors.push(e));
+    const second = trackMove(setMoving, 2, 'doing', () => observer.mutate({ id: 2 }), e => errors.push(e));
+    expect(moving).toEqual({ 1: 'done', 2: 'doing' });
+    await Promise.resolve();
+    release[2]();
+    await second;
+    expect(moving).toEqual({ 1: 'done' });
+    release[1]();
+    await first;
+    expect(moving).toEqual({});
+    expect(errors).toHaveLength(1);
   });
 
   it('orders a column by due date, undated last', () => {

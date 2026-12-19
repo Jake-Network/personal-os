@@ -63,3 +63,7 @@ class InheritedEvidence:
     categories: list[str]
     unknown: bool  # some replayed turn has no recorded provenance
     document_refs: set[str]  # document_chunks refs cited in replayed message text
+    # Shared notes the replayed turns cited (directly or inherited): this turn depends on them as well.
+    note_dependencies: list[dict] = field(default_factory=list)
+    note_categories: list[str] = field(default_factory=list)
+    note_unknown: bool = False

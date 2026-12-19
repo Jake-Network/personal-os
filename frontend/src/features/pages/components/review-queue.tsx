@@ -96,7 +96,7 @@ export function ReviewQueue({ pages }: { pages: PageSummary[] }) {
           </Button>
         )
       }>
-      {stale > 0 && <p className='pb-1 text-xs text-warning'>진행 중인데 2주 넘게 손대지 않은 기록이 {stale}개 있습니다.</p>}
+      {stale > 0 && <p className='pb-1 text-xs text-warning'>진행 중이거나 보류한 채 2주 넘게 손대지 않은 기록이 {stale}개 있습니다.</p>}
       <ul className='flex flex-col'>
         {shown.map(({ page, idleDays, stale: isStale }) => (
           <li key={page.id}>

@@ -4,6 +4,7 @@ import { type DragEvent, useMemo, useState } from 'react';
 
 import { MoreHorizontal } from 'lucide-react';
 
+import { useUpdateTaskStatus } from '@/api-client/generated/personal-data/personal-data';
 import { notify } from '@/components/notify';
 import { StatusBadge } from '@/components/status-badge';
 import { Badge } from '@/components/ui/badge';
@@ -13,7 +14,7 @@ import { cn } from '@/lib/utils';
 import { compareKeys } from '@/lib/utils/zoned';
 
 import type { Row } from '@/features/personal-data/api/resource-api';
-import { useUpdateRow } from '@/features/personal-data/hooks/use-resource';
+import { useInvalidateResource } from '@/features/personal-data/hooks/use-resource';
 import { dueLabel } from '@/features/pages/record-links';
 
 export const TASK_COLUMNS = ['todo', 'doing', 'done'] as const;
@@ -30,9 +31,36 @@ export function groupTasks(tasks: Row[], moving: Record<number, TaskColumn> = {}
   return groups;
 }
 
+/**
+ * Marks a card as moving until its own request settles. Each move awaits its own promise: a mutation's per-call
+ * `mutate` callbacks only fire for the latest call, which would leave an earlier card pending forever.
+ */
+export async function trackMove(
+  setMoving: (update: (moving: Record<number, TaskColumn>) => Record<number, TaskColumn>) => void,
+  id: number,
+  column: TaskColumn,
+  request: () => Promise<unknown>,
+  onError: (error: unknown) => void,
+): Promise<void> {
+  setMoving(m => ({ ...m, [id]: column }));
+  try {
+    await request();
+  } catch (error) {
+    onError(error);
+  } finally {
+    setMoving(m => {
+      const rest = { ...m };
+      delete rest[id];
+      return rest;
+    });
+  }
+}
+
 /** The task list as a status board: drag a card, or use its menu, to change the status. */
 export function TaskBoard({ tasks, goals, today, onOpen }: { tasks: Row[]; goals: Map<number, Row>; today: string; onOpen: (task: Row) => void }) {
-  const update = useUpdateRow('tasks');
+  const invalidate = useInvalidateResource();
+  // Status only: the cached row may be older than a title or due date saved elsewhere, so it is never sent back.
+  const update = useUpdateTaskStatus({ mutation: { onSettled: () => invalidate('tasks') } });
   const [moving, setMoving] = useState<Record<number, TaskColumn>>({});
   const [over, setOver] = useState<TaskColumn | null>(null);
   const groups = useMemo(() => groupTasks(tasks, moving), [tasks, moving]);
@@ -40,19 +68,7 @@ export function TaskBoard({ tasks, goals, today, onOpen }: { tasks: Row[]; goals
 
   const move = (task: Row, column: TaskColumn) => {
     if (task.id in moving || taskColumn(task) === column) return;
-    setMoving(m => ({ ...m, [task.id]: column }));
-    update.mutate(
-      { row: task, changes: { status: column } },
-      {
-        onError: error => notify.error(error),
-        onSettled: () =>
-          setMoving(m => {
-            const rest = { ...m };
-            delete rest[task.id];
-            return rest;
-          }),
-      },
-    );
+    void trackMove(setMoving, task.id, column, () => update.mutateAsync({ itemId: task.id, data: { status: column } }), notify.error);
   };
 
   return (

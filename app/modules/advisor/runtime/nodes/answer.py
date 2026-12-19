@@ -5,7 +5,7 @@ from app.modules.advisor.runtime.nodes.base import limits
 from app.modules.advisor.runtime.numeric_guard import validated_numeric_answer
 from app.modules.advisor.runtime.schemas import FinalAnswer
 from app.modules.advisor.runtime.web import validate_web_links
-from app.modules.context.types import payload_citations
+from app.modules.context.types import note_citations, payload_citations
 from app.modules.database.model import ContextSnapshot
 from app.modules.llm.errors import AdvisorError
 
@@ -38,6 +38,10 @@ async def finish(ctx, state):
         cited = set(re.findall(r'\[(document_chunks:\d+)\]', result.answer))
         if cited - refs:
             raise AdvisorError('답변의 문서 인용 근거를 확인할 수 없습니다.', provider_code='invalid_citation')
+        # A note citation must name an excerpt this request actually carried (its pinned revision).
+        note_refs = {citation['ref'] for citation in note_citations(snapshot.payload.get('data', {}))}
+        if set(re.findall(r'\[(page_chunks:\d+)\]', result.answer)) - note_refs:
+            raise AdvisorError('답변의 노트 인용 근거를 확인할 수 없습니다.', provider_code='invalid_citation')
     answer, withheld = validated_numeric_answer(result.answer, {
         'current_data': snapshot.payload.get('data', {}) if snapshot is not None else state.get('numeric_basis', {}),
         'query': state['query'], 'research': [r.get('data') for r in state['results'].values() if r is not None],

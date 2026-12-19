@@ -88,6 +88,9 @@ class ContextBuilderManager:
               inherited_citations: list[dict] | None = None,
               inherited_dependencies: list[dict] | None = None,
               inherited_categories: list[str] | None = None,
+              inherited_note_dependencies: list[dict] | None = None,
+              inherited_note_categories: list[str] | None = None,
+              inherited_note_unknown: bool = False,
               history_document_refs: set[str] | None = None,
               inherited_unknown: bool = False, history_message_refs: list[int] | None = None,
               history_search_flags: list[dict] | None = None,
@@ -139,12 +142,15 @@ class ContextBuilderManager:
         available_refs = {c["ref"] for c in cited}
         document_categories = cited_categories(session, cited)
         noted = note_citations(data)
+        # Replayed turns that cited notes carry them into this turn, as documents do (history.inherited_evidence).
         note_dependencies = list({(c["page_id"], c["revision_id"]): {"page_id": c["page_id"], "revision_id": c["revision_id"]}
-                                  for c in noted}.values())
-        note_categories, note_topics_unknown = ([], False)
+                                  for c in [*(inherited_note_dependencies or []), *noted]}.values())
+        note_categories, note_topics_unknown = list(inherited_note_categories or []), inherited_note_unknown
         if noted:
             from app.modules.pages import notes_search
-            note_categories, note_topics_unknown = notes_search.citation_topics(session, noted)
+            direct_topics, direct_unknown = notes_search.citation_topics(session, noted)
+            note_categories = sorted({*note_categories, *direct_topics})
+            note_topics_unknown = note_topics_unknown or direct_unknown
         omitted_refs = (history_document_refs or set()) - available_refs
         if omitted_refs:
             flags.append({"code": "history_document_evidence_omitted", "category": "documents",
@@ -158,7 +164,7 @@ class ContextBuilderManager:
             # Topics of the cited documents: history privacy taints the turn with them too.
             "document_categories": document_categories,
             # Shared notes cited by this turn, with their topics; a page without topics taints the turn as unknown.
-            **({"note_dependencies": note_dependencies, "note_categories": note_categories} if noted else {}),
+            **({"note_dependencies": note_dependencies, "note_categories": note_categories} if note_dependencies else {}),
             **({"note_topics_unknown": True} if note_topics_unknown else {}),
             "history_categories": sorted(set(inherited_categories or []) - {c.value for c in route.selected}),
             **({"history_provenance_unknown": True} if inherited_unknown else {}),

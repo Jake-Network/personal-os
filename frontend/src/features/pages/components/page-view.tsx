@@ -38,6 +38,7 @@ import { acknowledgePageWrite, usePageSave } from '../hooks/use-page-save';
 import { useRecordDirectory } from '../hooks/use-record-directory';
 import { isRecordTable, RECORD_KIND, recordKey, recordPath, searchRecords } from '../record-links';
 import { ancestors } from '../tree';
+import { indexPollInterval } from '../views';
 import { EmojiPicker } from './emoji-picker';
 import { useWorkspace } from './notes-workspace';
 import { PageIcon } from './page-icon';
@@ -81,7 +82,8 @@ export function PageView({ pageId }: { pageId: number }) {
 
 /** One editing session of a page: the editor and the save queue start from the snapshot and never reset under the user. */
 function PageSession({ snapshot, onReload }: { snapshot: PageDetail; onReload: () => Promise<void> }) {
-  const live = useGetPage(snapshot.id).data ?? snapshot;
+  // Re-read while the index is pending or processing, so the status shown follows the worker.
+  const live = useGetPage(snapshot.id, { query: { refetchInterval: query => indexPollInterval(query.state.data ?? snapshot) } }).data ?? snapshot;
   const { pages, titles, icons, toggle } = useWorkspace();
   const directory = useRecordDirectory();
   // Pages and structured records share the live chip maps; keys never collide (`${table}:${id}`).

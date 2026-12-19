@@ -337,6 +337,8 @@ export * from './taskCreateStatus';
 export * from './taskItem';
 export * from './taskItemPriority';
 export * from './taskItemStatus';
+export * from './taskStatusInput';
+export * from './taskStatusInputStatus';
 export * from './timelineItem';
 export * from './timelinePage';
 export * from './transactionInput';

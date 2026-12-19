@@ -75,7 +75,8 @@ def search(session, query: str, excluded=frozenset(), limit: int = MAX_CITATIONS
     has_vectors = session.scalar(select(func.count()).select_from(PageChunk).where(
         PageChunk.revision_id.in_(revision_ids), PageChunk.embedding.is_not(None),
         PageChunk.embedding_model == settings.embedding_model))
-    if has_vectors:
+    from app.modules.pages.indexer import embedding_is_local
+    if has_vectors and embedding_is_local():
         try:
             vector = embedding.embed_query(query[:4000])
         except Exception:
@@ -206,10 +207,11 @@ def invalidate_evidence(session, page_ids, *, purge: bool = False) -> None:
         invalidate_deleted_source(session, "pages", page_id)
     if not purge:
         return
-    from app.modules.documents.evidence import _purge_runtime_copies, dependent_snapshot_ids
-    snapshot_ids = set()
-    for snapshot_id in _citing_snapshots(session, page_ids):
-        snapshot_ids |= dependent_snapshot_ids(session, snapshot_id)
+    from app.modules.context.evidence_lock import hold_evidence_lock
+    from app.modules.documents.evidence import _purge_runtime_copies
+    # Wait for contexts being assembled to commit; later ones see the deletion.
+    hold_evidence_lock(session, exclusive=True)
+    snapshot_ids = _copied_into(session, set(_citing_snapshots(session, page_ids)))
     if not snapshot_ids:
         return
     _purge_runtime_copies(session, list(snapshot_ids))
@@ -220,10 +222,47 @@ def invalidate_evidence(session, page_ids, *, purge: bool = False) -> None:
     session.flush()
 
 
+def _copied_into(session, cited: set[str]) -> set[str]:
+    """The snapshots citing the notes plus every snapshot that copied their text, directly or through other turns:
+    derived snapshots (plans, comparisons), replayed or searched answers (advisor_messages) and conversation summaries
+    of those answers."""
+    if not cited:
+        return set()
+    from app.modules.database.model import ConversationSummary
+    message_snapshot = dict(session.execute(select(AdvisorMessage.id, AdvisorMessage.context_snapshot_id)
+                                            .where(AdvisorMessage.context_snapshot_id.is_not(None))).all())
+    summary_messages = {}
+    for summary_id, references in session.execute(select(ConversationSummary.id, ConversationSummary.source_references)):
+        summary_messages[summary_id] = {ref.get("id") for ref in references or []
+                                        if isinstance(ref, dict) and ref.get("table") == "advisor_messages"}
+    sources = {}
+    for snapshot_id, references, derived in session.execute(select(
+            ContextSnapshot.id, ContextSnapshot.record_references, ContextSnapshot.payload["derived_snapshot_ids"])):
+        upstream = {value for value in derived or [] if isinstance(value, str)}
+        for ref in references or []:
+            if not isinstance(ref, dict):
+                continue
+            if ref.get("table") == "advisor_messages":
+                upstream.add(message_snapshot.get(ref.get("id")))
+            elif ref.get("table") == "conversation_summaries":
+                upstream.update(message_snapshot.get(m) for m in summary_messages.get(ref.get("id"), ()))
+        upstream.discard(None)
+        if upstream:
+            sources[snapshot_id] = upstream
+    affected = set(cited)
+    while True:
+        more = {key for key, upstream in sources.items() if upstream & affected} - affected
+        if not more:
+            return affected
+        affected |= more
+
+
 # ---- approved advisor writes (note_append) ---------------------------------------------------------------
 
 def append_target_ok(session, page_id: int) -> bool:
-    """The advisor only saw shared, live pages; it may propose appending only to one of those."""
+    """The advisor only saw shared, live pages; it may propose appending only to one of those.
+
+    Checked again at approval under the page's row lock (apply_append), since sharing can be turned off meanwhile."""
     page = session.get(Page, page_id)
     return page is not None and page.sharing_enabled and page.trashed_at is None
 
@@ -232,7 +271,8 @@ def apply_append(session, *, page_id=None, record_date=None, text: str) -> dict:
     """Apply an approved append (the approval owns the transaction)."""
     from app.modules.pages import page_manager
     try:
-        page = page_manager.append_text(session, page_id=page_id, record_date=record_date, text=text)
+        page = page_manager.append_text(session, page_id=page_id, record_date=record_date, text=text,
+                                        require_shared=page_id is not None)
     except (page_manager.PageInvalid, page_manager.PageConflict, page_manager.PageNotFound) as exc:
         raise ValueError(str(exc)) from exc
     return {"table": "pages", "id": page.id}

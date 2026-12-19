@@ -21,8 +21,8 @@ from sqlalchemy.orm import Session
 
 from app.enums.context_category import Category
 from app.modules.database.model import (
-    CareerRecord, DecisionJournalEntry, Goal, JobApplication, Page, PageAttachment, PageBlock, PageLink, PageRevision,
-    PageWriteReceipt,
+    CareerRecord, DecisionJournalEntry, Goal, JobApplication, Page, PageAttachment, PageBlock, PageChunk, PageLink,
+    PageRevision, PageWriteReceipt,
 )
 from app.modules.database.model.base import utcnow
 from app.modules.finance.clock import local_today
@@ -246,12 +246,26 @@ def _restorable(session: Session, content, page_id: int) -> dict:
     return doc
 
 
-def queue_index(page: Page) -> None:
+def queue_index(page: Page, delay: timedelta | None = None) -> None:
     """Queue the note index job to run once editing pauses; a running job sees the newer version and starts over."""
     page.index_status = "pending"
     page.index_attempts = 0
     page.index_error = None
-    page.index_retry_after = now() + INDEX_IDLE
+    page.index_retry_after = now() + (INDEX_IDLE if delay is None else delay)
+
+
+def _share_from_current(session: Session, page: Page) -> None:
+    """Sharing (first or again) starts at the text shared now.
+
+    Unshared pages are indexed too, so the index may hold an older revision, including text the user deleted before
+    sharing. Unless the index already matches the current text, it is dropped: the page is searched only once the
+    current text is indexed (notes_index_pending until then, and never if indexing fails)."""
+    indexed = session.get(PageRevision, page.indexed_revision_id) if page.indexed_revision_id else None
+    if indexed is not None and indexed.page_id == page.id and (indexed.title, indexed.content) == (page.title, page.content):
+        return
+    page.indexed_revision_id = None
+    session.execute(delete(PageChunk).where(PageChunk.page_id == page.id))
+    queue_index(page, delay=timedelta(0))
 
 
 def _reindex(session: Session, page: Page) -> None:
@@ -442,6 +456,7 @@ def update(session: Session, page_id: int, body) -> Page:
     _check_version(page, body.expected_version)
     values = body.model_dump(exclude_unset=True, exclude={"request_id", "expected_version"})
     before = (page.title, page.content)
+    was_shared = page.sharing_enabled
     _apply(session, page, values)
     page.version += 1
     page.updated_at = now()
@@ -450,6 +465,8 @@ def update(session: Session, page_id: int, body) -> Page:
         queue_index(page)
     if page.content != before[1]:
         _reindex(session, page)
+    if page.sharing_enabled and not was_shared:
+        _share_from_current(session, page)
     return _commit(session, page, body.request_id, "update", digest, page.record_date)
 
 
@@ -485,7 +502,8 @@ def restore_revision(session: Session, page_id: int, revision_id: int, body) -> 
     return _commit(session, page, body.request_id, "restore_revision", digest)
 
 
-def append_text(session: Session, *, page_id: int | None = None, record_date: date | None = None, text: str) -> Page:
+def append_text(session: Session, *, page_id: int | None = None, record_date: date | None = None, text: str,
+                require_shared: bool = False) -> Page:
     """Append paragraphs at the end of a page, or of the journal for a local date (today by default), creating that
     journal if needed. Used only for an advisor proposal the user approved; it never edits existing blocks.
 
@@ -496,6 +514,9 @@ def append_text(session: Session, *, page_id: int | None = None, record_date: da
     if page_id is not None:
         page = get(session, page_id, lock=True)
         _check_live(page)
+        # Checked under the row lock: sharing turned off after the proposal was made blocks the approval.
+        if require_shared and not page.sharing_enabled:
+            raise PageInvalid("append_target_not_shared")
     else:
         record_date = record_date or local_today()
         _lock_tree(session)

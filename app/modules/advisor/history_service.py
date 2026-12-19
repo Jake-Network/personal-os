@@ -30,8 +30,11 @@ class HistoryService:
         versions = set(session.scalars(select(DocumentVersion.id).where(
             DocumentVersion.id.in_(version_ids)))) if version_ids else set()
         safe = replay_safe_messages(history, snapshots, excluded, options, visible, versions)
+        # The same scope as the final transport check, so a turn that only indirectly drew on notes or documents this
+        # request may not use is withheld here instead of failing the whole request later.
+        scope = source_scope(options)
         eligible = [m for m in safe if source_allowed(session,
-            [{"table": "advisor_messages", "id": m.id}], excluded)]
+            [{"table": "advisor_messages", "id": m.id}], excluded, document_scope=scope)]
         withheld = list(dict.fromkeys([*decision.withheld_ids,
             *(m.id for m in history if m not in eligible)]))
         return PreparedHistory(eligible, snapshots, withheld, decision.withheld_categories)

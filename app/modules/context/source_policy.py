@@ -204,9 +204,12 @@ def deleted_procedure(session, ref) -> bool:
     return not record_exists(session, "playbook_revisions", ref["id"]) or not reference_generation_matches(session, ref)
 
 
-def procedures_sendable(session, refs, excluded) -> bool:
-    """Procedure text in the request being sent: deleted ones are never sent, unlike history."""
-    return not any(deleted_procedure(session, ref) for ref in refs) and source_allowed(session, refs, excluded)
+def procedures_sendable(session, refs, excluded, scope=None) -> bool:
+    """Procedure text in the request being sent: deleted ones are never sent, unlike history.
+
+    `scope` is the request's source scope, so a procedure learned from notes is not sent without note search."""
+    return not any(deleted_procedure(session, ref) for ref in refs) and source_allowed(
+        session, refs, excluded, document_scope=scope)
 
 
 def require_live_request_sources(session, request, *, outbound=True):
@@ -234,5 +237,5 @@ def require_live_request_sources(session, request, *, outbound=True):
     if outbound and root_snapshot is not None:
         # Used procedures and catalog entries this run offered (titles and summaries) are both sent.
         procedures = [ref for ref in root_snapshot.record_references if ref.get("table") == "playbook_revisions"]
-        if procedures and not procedures_sendable(session, procedures, excluded):
+        if procedures and not procedures_sendable(session, procedures, excluded, document_scope):
             raise AdvisorError("상담 절차의 공유 설정이 변경되었습니다.", provider_code="source_policy_changed")

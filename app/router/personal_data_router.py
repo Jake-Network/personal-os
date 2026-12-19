@@ -62,6 +62,17 @@ def _register(name: str, res: Resource) -> None:
             except ValueError as exc:
                 raise HTTPException(409, str(exc)) from exc
 
+    if name == "tasks":
+        @router.patch(f"/{name}/{{item_id}}/status", response_model=Item, operation_id="update_task_status")
+        def update_task_status(item_id: int, body: s.TaskStatusInput, session: Session = Depends(get_session)):
+            """Change only the status, so a board built from a cached list never rewrites a newer title or due date."""
+            _get(session, item_id)
+            change = s.TaskCreate.model_construct(_fields_set={"status"}, status=body.status)
+            try:
+                return personal_data_manager.update(session, name, res, item_id, change)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+
     if tracks(name):
         @router.get(f"/{name}/{{item_id}}/history", response_model=list[s.ValueChangeItem],
                     operation_id=f"history_{name}")

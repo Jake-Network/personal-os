@@ -174,6 +174,10 @@ class ProposalManager:
             target = _target(session, action, payload)
             _validate_target_changes(action, payload, target)
             _check_note_target(session, action, payload)
+            if action == "note_append" and not payload.get("page_id") and not payload.get("record_date"):
+                # Fix the journal day now and show it on the card: approving after midnight must not move the entry.
+                from app.modules.finance.clock import local_today
+                payload["record_date"] = local_today().isoformat()
             if target is not None:
                 before = {}
                 for key in payload:

@@ -238,6 +238,11 @@ class TaskItem(_Item, TaskCreate):
     pass
 
 
+class TaskStatusInput(BaseModel):
+    """Status-only change (the task board): other fields keep whatever another tab saved meanwhile."""
+    status: Literal["todo", "doing", "done"]
+
+
 class WorkoutLogCreate(BaseModel):
     performed_on: date
     activity: str

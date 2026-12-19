@@ -140,6 +140,7 @@
 - 페이지 텍스트의 지시를 실행 권한으로 취급하지 않는다. 가져온 페이지도 기본 비공유다.
 
 > 구현(2026-12-19, D5): 공유는 `pages.sharing_enabled`(기본 False)와 `pages.categories`, 요청별 동의는 `AskRequest.note_search`(기본 False, 문서의 `document_scope`에 `notes_enabled`로 함께 저장)다. 페이지는 `record_privacy.TABLES`에 넣지 않았다: 그 차단 목록은 목록에 없는 도구 전체를 막는 데 쓰이므로, 대신 `invalidate_deleted_source`가 `pages`를 따로 받는다. 상담 쪽 코드가 페이지를 읽는 경로는 `app/modules/pages/notes_search.py` 하나이고 `test_pages_privacy.py`가 이를 고정한다. 멘션된 레코드를 인용의 의존 참조로 넣는 일은 아직 하지 않았다(모델 전송 마크다운은 라벨만 담는다).
+> 리뷰 반영(PR #18): 공유를 켤 때(처음·다시) 색인된 개정이 현재 본문과 다르면 색인을 버리고 즉시 재색인한다(`page_manager._share_from_current`). 공유 전에 지운 문단이 이전 색인으로 검색되지 않는다. 학습 회고는 원래 질문의 `note_search`를 쓰지 않고 항상 끈 범위로 과거 답변·결정을 검사한다. 노트 검색 범위(`source_scope`)는 이력 선택, 플레이북 선택·카탈로그, 최종 전송 검사에 같게 전달하고, 노트를 인용한 답변을 이어받은 턴은 `note_dependencies`를 물려받아 직접 인용처럼 걸러진다. 영구 삭제의 근거 삭제는 메시지·요약·파생 스냅샷을 거친 사본까지 따라가고, 상담 준비(공유 advisory lock)와 삭제(배타 lock)를 직렬화한다.
 
 ### D6. 상담 에이전트와의 경계
 
@@ -157,6 +158,7 @@
 - 임베딩 서버가 꺼져 있어도 저장과 단어 검색은 동작한다. 의미 검색 불가는 상태로 표시한다.
 
 > 구현(2026-12-19, D7): `app/modules/pages/indexer.py`가 문서 워커와 같은 lease·재시도 패턴으로 돈다. 저장할 때마다 `index_retry_after`를 45초 뒤로 미뤄 편집이 멈춘 뒤 한 번 색인한다. 색인할 때 현재 내용과 같은 최신 개정을 `pinned`로 고정하고(없으면 `reason="index"` 개정을 만든다), 고정된 개정은 이후 편집이 합쳐지지 않는다. 임베딩이 실패하면 청크를 벡터 없이 저장해 단어 검색을 유지하고(`text_only`, 일시 오류는 백오프 재시도), 실패한 실행은 이전에 검색되던 개정을 지우지 않는다. 색인되지 않은 공유 페이지는 `notes_index_pending` 플래그로 알린다. 유휴 후 색인이므로 공유 직후 몇십 초 동안은 검색되지 않을 수 있다.
+> 리뷰 반영(PR #18): 청킹 후 개정을 고정하고 단어 청크를 먼저 게시한 뒤 임베딩하며, 임베딩 동안 lease를 갱신한다(느린 임베딩이 단어 검색을 막지 않는다). 임베딩은 실행 모드와 관계없이 `EMBEDDING_URL`이 loopback 또는 compose `embeddings` 서비스일 때만 호출하고(`indexer.embedding_is_local`), 아니면 `text_only`(`embedding_not_local`)로 남긴다. 답변의 `[page_chunks:N]` 인용은 이번 요청이 실제로 담은 발췌만 허용하고, 다시 제공하지 않는 과거 노트 인용은 재전송할 때 `[과거 노트 근거 생략]`으로 바꾼다.
 
 ## 4. 인프라 결정
 

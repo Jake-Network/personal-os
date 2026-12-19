@@ -25,6 +25,31 @@ import type { MemoryProposal } from '../types';
 
 type Proposal = Pick<ProposalItem, 'id' | 'action' | 'payload' | 'rationale'> & { status?: string };
 
+/** Where an approved note append lands: a given note, or the journal of the date fixed when it was proposed. */
+export function noteAppendTarget(payload: Record<string, unknown>): { page: number } | { date: string } | null {
+  if (typeof payload.page_id === 'number') return { page: payload.page_id };
+  if (typeof payload.record_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(payload.record_date)) return { date: payload.record_date };
+  return null;
+}
+
+/** The target of a note append, stated before approval so a late approval cannot surprise. */
+export function NoteAppendTarget({ payload }: { payload: Record<string, unknown> }) {
+  const target = noteAppendTarget(payload);
+  if (!target) return <p className='text-ui text-warning'>추가할 노트나 일기 날짜가 정해지지 않은 제안입니다.</p>;
+  return (
+    <p className='text-ui'>
+      <span className='text-muted-foreground'>대상 · </span>
+      {'page' in target ? (
+        <>
+          <NoteTitle id={target.page} /> 노트에 추가
+        </>
+      ) : (
+        <span className='font-medium tabular-nums'>{target.date} 일기에 추가</span>
+      )}
+    </p>
+  );
+}
+
 export function ProposalCard({ proposal }: { proposal: Proposal }) {
   const queryClient = useQueryClient();
   const decided = (message: string) => ({
@@ -67,15 +92,20 @@ export function ProposalCard({ proposal }: { proposal: Proposal }) {
         {state === 'approved' && <Badge variant='success'>승인해 반영함</Badge>}
         {state === 'rejected' && <Badge>거절됨</Badge>}
       </div>
+      {proposal.action === 'note_append' && (
+        <div className='mt-2'>
+          <NoteAppendTarget payload={proposal.payload} />
+        </div>
+      )}
       <dl className='my-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-ui'>
         {Object.entries(proposal.payload)
-          .filter(([key]) => !key.startsWith('_'))
+          .filter(([key]) => !key.startsWith('_') && !(proposal.action === 'note_append' && (key === 'page_id' || key === 'record_date')))
           .map(([k, v]) => (
             <div key={k} className='contents'>
               <dt className='text-muted-foreground'>{fieldLabel(k)}</dt>
               <dd className={cn(k === 'text' && 'whitespace-pre-wrap')}>
                 {k in before && <span className='text-muted-foreground'>{enumLabel(before[k])} → </span>}
-                {proposal.action === 'note_append' && k === 'page_id' && typeof v === 'number' ? <NoteTitle id={v} /> : enumLabel(v)}
+                {enumLabel(v)}
               </dd>
             </div>
           ))}
