@@ -7,7 +7,7 @@ import { fromMarkdown, toMarkdown, withoutBlockIds } from './markdown';
 import { markdownUrl } from './markdown-fixes';
 
 /*
- * D2 pass criteria (docs/notion-style-workspace-design.md): text, headings, lists, checkboxes, code, tables and links
+ * Markdown export contract: text, headings, lists, checkboxes, code, tables and links
  * must survive JSON -> markdown -> JSON unchanged; mentions, callouts and toggles round-trip in a fixed notation;
  * block IDs are not preserved. Everything that does change is pinned in "측정된 차이" so a library upgrade that
  * moves any of it fails here.

@@ -21,7 +21,7 @@ def check_collations(connection):
         raise RuntimeError(f'Database collation provider/version changed: {names}. '
                            'Keep the original OS/libc family or restore into a fresh database. '
                            'Rebuild affected indexes before refreshing collation versions; '
-                           'see docs/documents.md. No automatic REINDEX or version refresh was performed.')
+                           'see docs/database.md. No automatic REINDEX or version refresh was performed.')
 
 
 def main():

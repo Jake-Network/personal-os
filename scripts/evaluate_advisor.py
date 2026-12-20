@@ -9,7 +9,7 @@ Setup once: start the backend on the `_eval` database, connect the AI provider a
 the transfer policy in Settings, then stop it and run:
 
     DATABASE_URL=postgresql+psycopg://u:p@127.0.0.1:5432/personal_os_eval \\
-    uv run python scripts/evaluate_advisor.py --out docs/evaluations/advisor-<model>-<date>.md
+    uv run python scripts/evaluate_advisor.py --out advisor-<model>-<date>.md
 
 Every case calls the model; the report records model calls, latency and failures.
 """
