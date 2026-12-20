@@ -50,6 +50,17 @@ class ExplodingProvider(FakeProvider):
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "")
 
 
+def _refuse_operating_database():
+    """DATABASE_URL names the app's own database when exported (.env is not loaded automatically)."""
+    from sqlalchemy.engine import make_url
+    operating = os.environ.get("DATABASE_URL")
+    if not (TEST_DATABASE_URL and operating):
+        return
+    test, live = make_url(TEST_DATABASE_URL), make_url(operating)
+    if (test.host, test.port or 5432, test.database) == (live.host, live.port or 5432, live.database):
+        pytest.fail("TEST_DATABASE_URL points at DATABASE_URL; use a separate disposable PostgreSQL database")
+
+
 @contextmanager
 def migrated_database_url(tmp_path, name):
     """A disposable database upgraded to Alembic head: an isolated schema on PostgreSQL when configured."""
@@ -58,6 +69,7 @@ def migrated_database_url(tmp_path, name):
     from app.modules.database.migration_manager import alembic_config
     if not TEST_DATABASE_URL.startswith("postgresql"):
         pytest.fail("Set TEST_DATABASE_URL to a disposable PostgreSQL database")
+    _refuse_operating_database()
     schema = name + "_" + uuid4().hex
     admin = create_engine(TEST_DATABASE_URL)
     with admin.begin() as connection:
@@ -87,6 +99,7 @@ def postgres_database():
     configured = make_url(TEST_DATABASE_URL)
     if configured.get_backend_name() != "postgresql":
         pytest.fail("TEST_DATABASE_URL must use PostgreSQL")
+    _refuse_operating_database()
     admin = create_engine(configured)
     schemas = []
     with admin.begin() as connection:
@@ -136,6 +149,7 @@ class _SharedSchema:
         self.configured = make_url(TEST_DATABASE_URL)
         if self.configured.get_backend_name() != "postgresql":
             pytest.fail("TEST_DATABASE_URL must use PostgreSQL")
+        _refuse_operating_database()
         self.admin = create_engine(self.configured)
         self.schema = self.url = None
 
