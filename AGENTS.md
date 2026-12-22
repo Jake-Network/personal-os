@@ -19,7 +19,7 @@
 ## 작업 방식
 
 - HTTP는 `app/router/`, 업무 규칙은 `app/modules/<domain>/`, ORM 모델은 `app/modules/database/model/`, 계약은 `app/schema/`에 둔다. 숨은 commit을 추가하지 않는다.
-- API 계약을 바꾸면 `frontend/`에서 `corepack yarn generate-api`로 클라이언트를 재생성한다.
+- API 계약을 바꾸면 OpenAPI를 파일로 저장하고, `frontend/`에서 `OPENAPI_TARGET`에 그 경로를 넣어 `corepack yarn generate-api`로 클라이언트를 재생성한다([절차](README.md#테스트)). `/openapi.json`은 앱 인증 뒤에 있어 실행 중인 서버에서 바로 받을 수 없다.
 - 작업 중에는 관련 테스트 파일만 돌리고, 전체 스위트(`pytest -n 8`)는 커밋 직전이나 fixture·DB·공용 런타임을 바꿨을 때 돌린다.
 - 가짜 제공자·정적 검사 통과를 실제 LLM·OAuth·Sheets·브라우저 검증으로 보고하지 않는다.
 - 커밋·푸시는 요청받았을 때만 한다. 커밋 제목에는 결정의 의도를 쓰고 필요하면 `Constraint:`·`Rejected:`·`Tested:`·`Not-tested:` trailer를 단다.

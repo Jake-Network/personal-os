@@ -12,7 +12,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 [루트 지침](../AGENTS.md)의 경계가 그대로 적용된다. 위 Next.js 블록은 `next dev`가 다시 쓰므로 지우지 않는다. 경로는 `frontend/` 기준이며 명령도 여기서 실행한다(`corepack yarn lint`, `typecheck`, `test`, `build`, `e2e`). `e2e`는 가짜 모델 제공자와 이름이 `_e2e`로 끝나는 폐기용 DB를 쓰고 시작할 때 그 DB를 초기화한다.
 
-- `src/api-client/generated/`와 `model/`은 Orval 생성물이다. 백엔드 계약을 바꾼 뒤 `generate-api`로 다시 만든다.
+- `src/api-client/generated/`와 `model/`은 Orval 생성물이다. 백엔드 계약을 바꾼 뒤 저장한 OpenAPI 파일을 `OPENAPI_TARGET`으로 넘겨 `generate-api`로 다시 만든다([절차](../README.md#테스트)).
 - 화면 문구는 한국어만 쓴다. 레코드 ID(`#12`), revision 번호, 모델명, 내부 상태 코드, `UTC`, 환경 변수, 영문 기술 용어는 노출하지 않는다. 고급 설정의 접힌 영역만 예외다. 용어는 revision → 수정 기록, Context Snapshot → 답변 당시 데이터, 감사 이력 → 변경 기록, 관측 평가 → 오늘 기준 평가, AI Provider → AI 연결, Decision Journal → 결정 기록으로 쓴다.
 - 결측·공유 제외·오래됨·부분 성공·실패는 서로 다른 상태로 보여 준다(`QualityBadge`, `StatusBadge`). `null`이나 실패를 0으로 바꾸지 않는다.
 - 금액은 API의 Decimal 문자열을 그대로 보존하고 계산은 백엔드 결과를 쓴다. 표시는 `src/lib/utils/format.ts`와 `features/finance/presentation.ts`를 쓴다.
